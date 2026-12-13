@@ -10,6 +10,7 @@ export interface DailyTimelineEntry {
   activity: string;
   detail: string;
   estimatedCostTwd?: number;
+  navUrl?: string; // 單站一鍵 Google Maps 導航
 }
 
 export interface DailyScheduleSlot {
@@ -945,6 +946,9 @@ export function mockSearchPoi(
           ? "雨天備案：改逛梅田地下街／LUCUA、心齋橋筋有頂棚商店街，或海遊館室內行程。"
           : `雨天備案：改訪 ${city} 車站共構大型商場、地下街或美術館等室內景點。`;
 
+    const makeNavUrl = (place: string) =>
+      `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}&travelmode=transit`;
+
     const dayMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(
       `${city} ${spot.name}`
     )}&destination=${encodeURIComponent(`${city} ${food.name}`)}&travelmode=transit`;
@@ -962,10 +966,10 @@ export function mockSearchPoi(
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
-          { time: "13:00", activity: `抵達 ${city} 機場與入境提領行李`, detail: "提前準備好 Visit Japan Web QR Code，加速通關。" },
-          { time: "14:30", activity: "搭乘機場快線前往市區飯店", detail: "先寄放行李並確認周邊超商與地鐵出口位置。", estimatedCostTwd: 260 },
-          { time: "16:00", activity: `暖身行程：${spot.name}`, detail: `營業時間 ${spot.openingHours}；必看／必試：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 250 },
-          { time: "18:30", activity: `首日晚餐：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%，必點 ${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 550 },
+          { time: "13:00", activity: `抵達 ${city} 機場與入境提領行李`, detail: "提前準備好 Visit Japan Web QR Code，加速通關。", navUrl: makeNavUrl(`${city} 機場`) },
+          { time: "14:30", activity: "搭乘機場快線前往市區飯店", detail: "先寄放行李並確認周邊超商與地鐵出口位置。", estimatedCostTwd: 260, navUrl: makeNavUrl(`${city} 車站`) },
+          { time: "16:00", activity: `暖身行程：${spot.name}`, detail: `營業時間 ${spot.openingHours}；必看／必試：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 250, navUrl: makeNavUrl(`${city} ${spot.name}`) },
+          { time: "18:30", activity: `首日晚餐：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%，必點 ${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 550, navUrl: makeNavUrl(`${city} ${food.name}`) },
         ],
         transitGuide: cityTransitDefault,
         estimatedDailyBudgetTwd: dailyBudget,
@@ -985,10 +989,10 @@ export function mockSearchPoi(
         featuredPoiIds,
         timeline: [
           { time: "09:30", activity: `${prevCity} 飯店退房與最後伴手禮採買`, detail: "液體類與大件戰利品記得先裝進托運行李箱。" },
-          { time: "11:30", activity: `前往 ${prevCity} 國內線航廈辦理報到`, detail: "日本國內線建議起飛前 60 分鐘抵達，機場美食街超好逛！" },
+          { time: "11:30", activity: `前往 ${prevCity} 國內線航廈辦理報到`, detail: "日本國內線建議起飛前 60 分鐘抵達，機場美食街超好逛！", navUrl: makeNavUrl(`${prevCity} 機場`) },
           { time: "13:30", activity: `搭乘國內線飛往 ${city}`, detail: "飛行時間約 2 小時，省下 8 小時拉車體力。" },
-          { time: "16:30", activity: `抵達 ${city} 並入住飯店`, detail: "稍作休息後輕裝出門逛街。" },
-          { time: "18:30", activity: `${city} 首餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600 },
+          { time: "16:30", activity: `抵達 ${city} 並入住飯店`, detail: "稍作休息後輕裝出門逛街。", navUrl: makeNavUrl(`${city} 市中心`) },
+          { time: "18:30", activity: `${city} 首餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
         ],
         transitGuide: `若飛抵大阪伊丹機場 (ITM)，搭利木津巴士約 30 分鐘直達梅田／難波；飛抵關西機場 (KIX) 則搭南海電鐵 Rapi:t 或 JR HARUKA。`,
         estimatedDailyBudgetTwd: 1100,
@@ -1008,8 +1012,8 @@ export function mockSearchPoi(
         featuredPoiIds,
         timeline: [
           { time: "09:30", activity: "飯店退房與行李秤重確認", detail: "確認免稅消耗品密封袋未拆封，行動電源全數手提登機。" },
-          { time: "10:30", activity: "最後補貨與輕鬆早午餐", detail: "藥妝、零食或車站限定伴手禮最後衝刺。", estimatedCostTwd: 450 },
-          { time: "13:00", activity: `搭機場特快前往 ${city} 國際航廈`, detail: "建議提早 2.5–3 小時抵達辦理托運與海關退稅。", estimatedCostTwd: 320 },
+          { time: "10:30", activity: "最後補貨與輕鬆早午餐", detail: "藥妝、零食或車站限定伴手禮最後衝刺。", estimatedCostTwd: 450, navUrl: makeNavUrl(`${city} 車站 百貨`) },
+          { time: "13:00", activity: `搭機場特快前往 ${city} 國際航廈`, detail: "建議提早 2.5–3 小時抵達辦理托運與海關退稅。", estimatedCostTwd: 320, navUrl: makeNavUrl(`${city} 國際機場`) },
           { time: "16:00", activity: "免稅店最後採買並登機返台", detail: "白色戀人、ROYCE、薯條三兄弟等熱門零食也可於出境免稅店一次購足。" },
         ],
         transitGuide: cityTransitDefault,
@@ -1029,10 +1033,10 @@ export function mockSearchPoi(
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
-          { time: "08:30", activity: `錯峰造訪：${spot.name}`, detail: `營業時間 ${spot.openingHours}；早點出發拍照人少、體驗最佳！必體驗：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 350 },
-          { time: "12:00", activity: `${spot.area} 周邊人氣午餐`, detail: "建議 11:30 前或 13:30 後錯開尖峰用餐，4 人同行較不用久候。", estimatedCostTwd: 420 },
-          { time: "14:00", activity: `${spot.area} 街區探索與自由逛街`, detail: "安排潮流選物、甜點午茶或特色體驗，青少年也能各自逛得盡興。", estimatedCostTwd: 350 },
-          { time: "18:00", activity: `晚餐推薦：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%；必點：${food.mustTry.join("、")}。${food.reservationUrl ? "建議提前線上訂位。" : ""}`, estimatedCostTwd: food.estimatedCostTwd ?? 600 },
+          { time: "08:30", activity: `錯峰造訪：${spot.name}`, detail: `營業時間 ${spot.openingHours}；早點出發拍照人少、體驗最佳！必體驗：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 350, navUrl: makeNavUrl(`${city} ${spot.name}`) },
+          { time: "12:00", activity: `${spot.area} 周邊人氣午餐`, detail: "建議 11:30 前或 13:30 後錯開尖峰用餐，4 人同行較不用久候。", estimatedCostTwd: 420, navUrl: makeNavUrl(`${spot.area} 美食`) },
+          { time: "14:00", activity: `${spot.area} 街區探索與自由逛街`, detail: "安排潮流選物、甜點午茶或特色體驗，青少年也能各自逛得盡興。", estimatedCostTwd: 350, navUrl: makeNavUrl(`${spot.area}`) },
+          { time: "18:00", activity: `晚餐推薦：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%；必點：${food.mustTry.join("、")}。${food.reservationUrl ? "建議提前線上訂位。" : ""}`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
         ],
         transitGuide: cityTransitDefault,
         estimatedDailyBudgetTwd: dailyBudget,

@@ -22,6 +22,7 @@ import {
   Loader2,
   Map,
   MapPin,
+  Navigation,
   PlaneTakeoff,
   Plus,
   Printer,
@@ -88,6 +89,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
   const [exportedNotion, setExportedNotion] = useState(false);
   const [selectedDayNum, setSelectedDayNum] = useState<number | null>(null);
   const [selectedPoiId, setSelectedPoiId] = useState<string | null>(null);
+  const [copiedPlaceId, setCopiedPlaceId] = useState<string | null>(null);
   const [poiScope, setPoiScope] = useState<"all" | "day">("all");
   const detailPanelRef = useRef<HTMLDivElement | null>(null);
   const poiDetailRef = useRef<HTMLDivElement | null>(null);
@@ -711,8 +713,48 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
           </div>
         </div>
 
-        {/* Daily Itinerary Strip (clickable cards -> expand rich detail drawer) */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+        {/* Sticky Mobile-Friendly Day Quick-Jump Bar (thumb swipe across 13 days) */}
+        <div className="print:hidden sticky top-[64px] z-30 -mx-3.5 border-y border-border/80 bg-background/95 px-3.5 py-2.5 backdrop-blur-md sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0">
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              onClick={() => setSelectedDayNum(null)}
+              className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                selectedDayNum === null
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-border bg-white text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              全部天數
+            </button>
+            {report.localPoi.data.dailyItinerary.map((slot) => {
+              const isSelected = selectedDayNum === slot.day;
+              return (
+                <button
+                  key={`pill-${slot.day}`}
+                  type="button"
+                  onClick={() =>
+                    setSelectedDayNum((prev) => (prev === slot.day ? null : slot.day))
+                  }
+                  className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                    isSelected
+                      ? "border-sky-600 bg-sky-600 text-white shadow-xs"
+                      : "border-border bg-white text-slate-700 hover:border-sky-300"
+                  }`}
+                >
+                  Day {slot.day} · {slot.city}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Daily Itinerary Strip (clickable cards -> expand rich detail drawer; compact on mobile when a day is open) */}
+        <div
+          className={`grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4 ${
+            selectedDayNum !== null ? "hidden md:grid" : "grid"
+          }`}
+        >
           {report.localPoi.data.dailyItinerary.map((slot) => {
             const isSelected = selectedDayNum === slot.day;
             return (
@@ -835,11 +877,24 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                         <span className="absolute top-3.5 -left-[22px] h-2.5 w-2.5 rounded-full bg-sky-600 ring-4 ring-white" />
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-bold text-sky-800">{step.time}</span>
-                          {step.estimatedCostTwd && (
-                            <Badge variant="outline" className="text-[10px]">
-                              約 NT${step.estimatedCostTwd} / 人
-                            </Badge>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {step.estimatedCostTwd && (
+                              <Badge variant="outline" className="text-[10px]">
+                                約 NT${step.estimatedCostTwd} / 人
+                              </Badge>
+                            )}
+                            {step.navUrl && (
+                              <a
+                                href={step.navUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-sky-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-sky-500 active:scale-95"
+                              >
+                                <Navigation className="h-3 w-3" />
+                                導航
+                              </a>
+                            )}
+                          </div>
                         </div>
                         <div className="mt-1 text-sm font-semibold text-slate-900">
                           {step.activity}
@@ -1097,12 +1152,21 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between border-t border-border bg-slate-50/60 px-4 py-2.5 text-xs">
-                        <span className="text-muted-foreground">
-                          約 NT${poi.estimatedCostTwd ?? 300} / 人
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-sky-700">
-                          {isSelected ? "收合圖文詳情" : "點擊看圖文詳情"}
+                      <div className="flex items-center justify-between gap-2 border-t border-border bg-slate-50/60 px-3.5 py-2.5 text-xs">
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+                            `${poi.area} ${poi.name}`
+                          )}&travelmode=transit`}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 active:scale-95"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                          一鍵導航
+                        </a>
+                        <span className="inline-flex min-h-[34px] items-center gap-1 font-semibold text-sky-700">
+                          {isSelected ? "收合圖文" : "圖文詳情"}
                           {isSelected ? (
                             <ChevronUp className="h-3.5 w-3.5" />
                           ) : (
@@ -1217,22 +1281,57 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                         )}
                       </div>
 
-                      <div className="flex flex-wrap gap-2">
+                      <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
                         <a
-                          href={activePoi.googleMapsUrl}
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+                            `${activePoi.area} ${activePoi.name}`
+                          )}&travelmode=transit`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white transition hover:bg-slate-800"
+                          className="col-span-2 inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-sky-500 active:scale-95 sm:col-span-1"
+                        >
+                          <Navigation className="h-4 w-4" />
+                          Google Maps 立即導航
+                        </a>
+                        <a
+                          href={`https://maps.apple.com/?q=${encodeURIComponent(
+                            `${activePoi.area} ${activePoi.name}`
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-lg border border-border bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-100 active:scale-95"
                         >
                           <Map className="h-3.5 w-3.5" />
-                          Google Maps 導航
+                          Apple 地圖
                         </a>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                `${activePoi.name} (${activePoi.area})`
+                              );
+                              setCopiedPlaceId(activePoi.id);
+                              setTimeout(() => setCopiedPlaceId(null), 1800);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-border bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-100 active:scale-95"
+                        >
+                          {copiedPlaceId === activePoi.id ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          {copiedPlaceId === activePoi.id ? "已複製地名" : "複製給司機"}
+                        </button>
                         {activePoi.reservationUrl && (
                           <a
                             href={activePoi.reservationUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 font-semibold text-sky-900 transition hover:bg-sky-100"
+                            className="col-span-2 inline-flex min-h-[42px] items-center justify-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 transition hover:bg-sky-100 sm:col-span-1"
                           >
                             預約／評價 <ExternalLink className="h-3.5 w-3.5" />
                           </a>

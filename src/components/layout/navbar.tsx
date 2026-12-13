@@ -37,10 +37,10 @@ export function Navbar() {
           </Link>
         </div>
 
-        <nav className="flex items-center gap-2" aria-label="主導航列">
+        <nav className="hidden items-center gap-2 md:flex" aria-label="主導航列">
           <Link
             href="/deals"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition sm:text-sm ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition ${
               pathname.startsWith("/deals")
                 ? "border-sky-600 bg-sky-600 text-white"
                 : "border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100"
@@ -51,7 +51,7 @@ export function Navbar() {
           </Link>
           <Link
             href="/language"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition sm:text-sm ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition ${
               pathname.startsWith("/language")
                 ? "border-emerald-600 bg-emerald-600 text-white"
                 : "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
@@ -62,7 +62,7 @@ export function Navbar() {
           </Link>
           <Link
             href="/utilities"
-            className={`hidden items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition md:inline-flex ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition ${
               pathname.startsWith("/utilities")
                 ? "border-slate-900 bg-slate-900 text-white"
                 : "border-border bg-secondary text-slate-800 hover:bg-slate-200"

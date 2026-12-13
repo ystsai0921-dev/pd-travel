@@ -1,7 +1,15 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Navbar } from "@/components/layout/navbar";
+import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { PwaRegister } from "@/components/pwa/pwa-register";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#0f172a",
+};
 
 export const metadata: Metadata = {
   title: "PD Travel — 一站式 AI 旅遊情報與語言速成網",
@@ -27,8 +35,11 @@ export default function RootLayout({
       <body className="min-h-screen bg-background text-foreground antialiased">
         <PwaRegister />
         <Navbar />
-        <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
-        <div className="print:hidden pointer-events-none fixed right-4 bottom-3 z-30 rounded-full border border-border/80 bg-card/90 px-2.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground shadow-2xs backdrop-blur-xs">
+        <main className="mx-auto max-w-6xl px-3.5 pt-4 pb-24 sm:px-6 sm:py-8 md:pb-10">
+          {children}
+        </main>
+        <MobileBottomNav />
+        <div className="print:hidden pointer-events-none fixed right-3 bottom-16 z-30 rounded-full border border-border/80 bg-card/90 px-2.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground shadow-2xs backdrop-blur-xs md:right-4 md:bottom-3">
           v0.0
         </div>
       </body>

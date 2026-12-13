@@ -82,6 +82,18 @@ interface RefineMessage {
   changedDays?: number[];
 }
 
+const WEEKDAYS_ZH = ["日", "一", "二", "三", "四", "五", "六"];
+
+function formatTripDayDate(startDate: string, dayNum: number): string {
+  const base = new Date(`${startDate}T00:00:00Z`);
+  if (Number.isNaN(base.getTime())) return "";
+  base.setUTCDate(base.getUTCDate() + (dayNum - 1));
+  const m = base.getUTCMonth() + 1;
+  const d = base.getUTCDate();
+  const w = WEEKDAYS_ZH[base.getUTCDay()];
+  return `${m}/${d} (${w})`;
+}
+
 export function TripDashboard({ initialReport }: TripDashboardProps) {
   const [originCode, setOriginCode] = useState(initialReport.input.originCode);
   const [destinationCodes, setDestinationCodes] = useState<string[]>(
@@ -260,10 +272,10 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
       `- 信用卡回饋：${report.flightDeals.data.aiMoneySavingStrategy.creditCardTip}`,
       "",
       "## 2. 每日行程建議",
-      ...report.localPoi.data.dailyItinerary.map(
-        (d) =>
-          `### Day ${d.day}：${d.theme}\n- 早：${d.morning}\n- 午：${d.afternoon}\n- 晚：${d.evening}`
-      ),
+      ...report.localPoi.data.dailyItinerary.map((d) => {
+        const dateLabel = formatTripDayDate(report.input.startDate, d.day);
+        return `### Day ${d.day} ${dateLabel}｜${d.city}：${d.theme}\n- 早：${d.morning}\n- 午：${d.afternoon}\n- 晚：${d.evening}`;
+      }),
       "",
       "## 3. 節日人潮預警與文化禁忌",
       ...report.cultureCalendar.data.alerts.map(
@@ -911,6 +923,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
             </button>
             {report.localPoi.data.dailyItinerary.map((slot) => {
               const isSelected = selectedDayNum === slot.day;
+              const dateLabel = formatTripDayDate(report.input.startDate, slot.day);
               return (
                 <button
                   key={`pill-${slot.day}`}
@@ -924,7 +937,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                       : "border-border bg-white text-slate-700 hover:border-sky-300"
                   }`}
                 >
-                  Day {slot.day} · {slot.city}
+                  Day {slot.day} · {dateLabel} · {slot.city}
                 </button>
               );
             })}
@@ -939,6 +952,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
         >
           {report.localPoi.data.dailyItinerary.map((slot) => {
             const isSelected = selectedDayNum === slot.day;
+            const dateLabel = formatTripDayDate(report.input.startDate, slot.day);
             return (
               <button
                 key={slot.day}
@@ -954,9 +968,14 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
               >
                 <div>
                   <div className="flex items-center justify-between gap-1.5">
-                    <Badge variant={isSelected ? "default" : "info"} className="w-fit">
-                      Day {slot.day}
-                    </Badge>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant={isSelected ? "default" : "info"} className="w-fit">
+                        Day {slot.day}
+                      </Badge>
+                      <span className="text-xs font-semibold text-slate-600">
+                        {dateLabel}
+                      </span>
+                    </div>
                     <Badge variant="secondary" className="text-[10px]">
                       {slot.city}
                     </Badge>
@@ -1005,7 +1024,10 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
               <CardHeader className="border-b border-border bg-sky-50/50 pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="default">Day {activeSlot.day}</Badge>
+                    <Badge variant="default">
+                      Day {activeSlot.day} ·{" "}
+                      {formatTripDayDate(report.input.startDate, activeSlot.day)}
+                    </Badge>
                     <Badge variant="info">{activeSlot.city}</Badge>
                     <CardTitle className="text-lg">{activeSlot.theme}</CardTitle>
                   </div>
@@ -1052,38 +1074,43 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                   </h5>
                   <div className="space-y-2.5 border-l-2 border-sky-200 pl-4">
                     {activeSlot.timeline.map((step, i) => (
-                      <div
-                        key={i}
-                        className="relative rounded-xl border border-border bg-slate-50/70 p-3 text-xs"
-                      >
-                        <span className="absolute top-3.5 -left-[22px] h-2.5 w-2.5 rounded-full bg-sky-600 ring-4 ring-white" />
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-sky-800">{step.time}</span>
-                          <div className="flex items-center gap-1.5">
-                            {step.estimatedCostTwd && (
-                              <Badge variant="outline" className="text-[10px]">
-                                約 NT${step.estimatedCostTwd} / 人
-                              </Badge>
-                            )}
-                            {step.navUrl && (
-                              <a
-                                href={step.navUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-sky-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-sky-500 active:scale-95"
-                              >
-                                <Navigation className="h-3 w-3" />
-                                導航
-                              </a>
-                            )}
+                      <div key={i} className="space-y-1.5">
+                        {step.transitFromPrev && (
+                          <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50/80 px-2.5 py-0.5 text-[11px] font-medium text-indigo-900">
+                            <span>↓ 交通：</span>
+                            <span>{step.transitFromPrev}</span>
                           </div>
+                        )}
+                        <div className="relative rounded-xl border border-border bg-slate-50/70 p-3 text-xs">
+                          <span className="absolute top-3.5 -left-[22px] h-2.5 w-2.5 rounded-full bg-sky-600 ring-4 ring-white" />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-sky-800">{step.time}</span>
+                            <div className="flex items-center gap-1.5">
+                              {step.estimatedCostTwd && (
+                                <Badge variant="outline" className="text-[10px]">
+                                  約 NT${step.estimatedCostTwd} / 人
+                                </Badge>
+                              )}
+                              {step.navUrl && (
+                                <a
+                                  href={step.navUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-sky-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-sky-500 active:scale-95"
+                                >
+                                  <Navigation className="h-3 w-3" />
+                                  導航
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                          <div className="mt-1 text-sm font-semibold text-slate-900">
+                            {step.activity}
+                          </div>
+                          <p className="mt-0.5 leading-relaxed text-slate-600">
+                            {step.detail}
+                          </p>
                         </div>
-                        <div className="mt-1 text-sm font-semibold text-slate-900">
-                          {step.activity}
-                        </div>
-                        <p className="mt-0.5 leading-relaxed text-slate-600">
-                          {step.detail}
-                        </p>
                       </div>
                     ))}
                   </div>
@@ -1183,7 +1210,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                   <div className="flex flex-wrap items-center gap-2">
                     <h4 className="text-base font-bold text-slate-900">
                       {poiScope === "day" && activeSlot
-                        ? `📌 Day ${activeSlot.day}（${activeSlot.city}）專屬深度推薦（${displayedPois.length} 項）`
+                        ? `📌 Day ${activeSlot.day} · ${formatTripDayDate(report.input.startDate, activeSlot.day)}（${activeSlot.city}）專屬深度推薦（${displayedPois.length} 項）`
                         : `🌏 全行程必去 6 大精選（${report.localPoi.data.destination}）`}
                     </h4>
                     {activeSlot && poiScope === "day" && (

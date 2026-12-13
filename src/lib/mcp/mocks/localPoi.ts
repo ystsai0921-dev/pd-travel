@@ -11,6 +11,7 @@ export interface DailyTimelineEntry {
   detail: string;
   estimatedCostTwd?: number;
   navUrl?: string; // 單站一鍵 Google Maps 導航
+  transitFromPrev?: string; // 與前一站之間的交通方式與預估時間
 }
 
 export interface DailyScheduleSlot {
@@ -868,13 +869,20 @@ export function mockSearchPoi(
     allItems.push(...items);
   }
 
-  // 全行程精選 6 大必去亮點（跨城平均挑選，確保全行程總覽精煉好看）
+  // 全行程精選 6 大必去亮點（跨城平均挑選，若含大阪必將 USJ 環球影城列為必去亮點）
   const highlightPoiIds: string[] = [];
   const perCityQuota = Math.max(1, Math.ceil(6 / cities.length));
   for (const city of cities) {
     const cItems = cityPoiMap[city] ?? [];
-    for (const item of cItems.slice(0, perCityQuota)) {
-      if (highlightPoiIds.length < 6) {
+    const prioritized =
+      city === "大阪"
+        ? [
+            ...cItems.filter((i) => i.id === "kix-5"),
+            ...cItems.filter((i) => i.id !== "kix-5"),
+          ]
+        : cItems;
+    for (const item of prioritized.slice(0, perCityQuota)) {
+      if (highlightPoiIds.length < 6 && !highlightPoiIds.includes(item.id)) {
         highlightPoiIds.push(item.id);
       }
     }
@@ -955,25 +963,61 @@ export function mockSearchPoi(
 
     const dailyBudget = (spot.estimatedCostTwd ?? 350) + (food.estimatedCostTwd ?? 550) + 450;
 
+    // 計算各景點出發與站間真實交通時間
+    const getSpotTransit = (spotId: string, cityName: string) => {
+      const map: Record<string, { toSpot: string; toLunch: string; toAfternoon: string; toDinner: string }> = {
+        "cts-1": { toSpot: "🚇 地鐵東西線「大通 → 圓山公園」約 15 分（含步行）", toLunch: "🚇 地鐵東西線回大通／薄野約 18 分", toAfternoon: "🚶 步行逛狸小路／大通約 8 分", toDinner: "🚶 步行至晚餐餐廳約 10 分" },
+        "cts-3": { toSpot: "🚆 JR 快速 Airport 號「札幌 → 南小樽」約 35 分", toLunch: "🚶 沿堺町通散步前往午餐約 12 分", toAfternoon: "🚶 步行至小樽運河＆倉庫群約 10 分", toDinner: "🚆 JR 快速返回札幌站＋地鐵約 48 分" },
+        "cts-4": { toSpot: "🚗 自駕／包車（或 JR 薰衣草特急）往富良野約 2 小時", toLunch: "🚗 開車往美瑛／富良野市區用餐約 25 分", toAfternoon: "🚗 前往美瑛青池＆拼布之路約 30 分", toDinner: "🚗 返回札幌市區約 2 小時 10 分（建議 19:00 用餐）" },
+        "cts-5": { toSpot: "🚇 地鐵東西線「大通 → 二十四軒」＋步行約 20 分", toLunch: "🚇 地鐵轉往市中心約 18 分", toAfternoon: "🚇 搭市電／地鐵前往下午景點約 20 分", toDinner: "🚶 步行前往晚餐約 10 分" },
+        "cts-12": { toSpot: "🚆 JR 北斗特急「札幌 → 登別」＋巴士約 1 小時 35 分", toLunch: "🚶 步行至溫泉街用餐約 8 分", toAfternoon: "🚆 搭 JR 續往洞爺湖／市區約 50 分", toDinner: "🚶 步行至飯店或餐廳約 10 分" },
+        "kix-1": { toSpot: "🚇 地鐵谷町線至「中崎町站」約 12 分", toLunch: "🚶 巷弄步行前往早午餐／咖啡約 6 分", toAfternoon: "🚶 步行往梅田商圈約 10 分", toDinner: "🚇 JR／地鐵往天滿或難波約 15 分" },
+        "kix-3": { toSpot: "🚇 御堂筋線「梅田 → 箕面萱野」轉公車約 50 分", toLunch: "🚌 公車＋地鐵返回梅田／新大阪約 50 分", toAfternoon: "🚇 地鐵往心齋橋／梅田逛街約 15 分", toDinner: "🚇 地鐵前往晚餐街區約 12 分" },
+        "kix-13": { toSpot: "🚆 阪急電車「大阪梅田 → 桂轉乘 → 嵐山」約 55 分", toLunch: "🚶 沿竹林步行至渡月橋周邊約 12 分", toAfternoon: "🚶 逛天龍寺與嵐山老街約 10 分", toDinner: "🚆 阪急電車返回大阪梅田約 55 分" },
+      };
+      return (
+        map[spotId] ?? {
+          toSpot: `🚇 搭 ${cityName} 地鐵／電車前往（約 20–25 分）`,
+          toLunch: "🚶 周邊步行約 8–10 分",
+          toAfternoon: `🚇 地鐵移動至下午街區（約 15–20 分）`,
+          toDinner: `🚇 地鐵／步行前往晚餐餐廳（約 15 分）`,
+        }
+      );
+    };
+
+    // 大阪行程預設安排一整天「日本環球影城 USJ」（排在大阪第 2 天，避開抵達與返程日）
+    const osakaDays = [];
+    for (let d = 1; d <= totalDays; d++) {
+      const cIdx = Math.min(cities.length - 1, Math.floor((d - 1) / daysPerCity));
+      if (cities[cIdx] === "大阪") osakaDays.push(d);
+    }
+    const defaultUsjDay =
+      osakaDays.length >= 3
+        ? osakaDays[1]
+        : osakaDays.length === 2
+          ? osakaDays[0]
+          : osakaDays[0];
+    const isDefaultUsjDay = city === "大阪" && !isTransferDay && dayNum !== totalDays && dayNum === defaultUsjDay;
+
     if (dayNum === 1) {
       dailyItinerary.push({
         day: dayNum,
         city,
         theme: `抵達 ${city} · 輕量在地暖身`,
-        morning: `機場快線進 ${city} 市區飯店寄放行李，整理裝備`,
+        morning: `機場快線進 ${city} 市區飯店寄放行李（約 40 分車程），整理裝備`,
         afternoon: `輕鬆造訪「${spot.name}」（在地人比例 ${spot.localRatioPercent}%）`,
         evening: `晚餐推薦「${food.name}」，必點：${food.mustTry.slice(0, 2).join("、")}`,
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
-          { time: "13:00", activity: `抵達 ${city} 機場與入境提領行李`, detail: "提前準備好 Visit Japan Web QR Code，加速通關。", navUrl: makeNavUrl(`${city} 機場`) },
-          { time: "14:30", activity: "搭乘機場快線前往市區飯店", detail: "先寄放行李並確認周邊超商與地鐵出口位置。", estimatedCostTwd: 260, navUrl: makeNavUrl(`${city} 車站`) },
-          { time: "16:00", activity: `暖身行程：${spot.name}`, detail: `營業時間 ${spot.openingHours}；必看／必試：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 250, navUrl: makeNavUrl(`${city} ${spot.name}`) },
-          { time: "18:30", activity: `首日晚餐：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%，必點 ${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 550, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          { time: "13:00", activity: `抵達 ${city} 機場與入境提領行李`, detail: "提前準備好 Visit Japan Web QR Code，入境＋領行李預估 50–60 分鐘。", navUrl: makeNavUrl(`${city} 機場`) },
+          { time: "14:10", transitFromPrev: city === "札幌" ? "🚆 JR 快速 Airport 號（新千歲 → 札幌站）約 37 分" : `🚆 機場快線直達 ${city} 市區約 40 分`, activity: "抵達市區飯店辦理寄放行李", detail: "先寄放行李並確認周邊超商與地鐵出口位置。", estimatedCostTwd: 260, navUrl: makeNavUrl(`${city} 車站`) },
+          { time: "15:20", transitFromPrev: "🚇 地鐵＋步行前往暖身景點約 20 分", activity: `暖身行程：${spot.name}`, detail: `營業時間 ${spot.openingHours}；必看／必試：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 250, navUrl: makeNavUrl(`${city} ${spot.name}`) },
+          { time: "18:15", transitFromPrev: "🚇 地鐵／步行前往晚餐餐廳約 18 分", activity: `首日晚餐：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%，必點 ${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 550, navUrl: makeNavUrl(`${city} ${food.name}`) },
         ],
         transitGuide: cityTransitDefault,
         estimatedDailyBudgetTwd: dailyBudget,
-        proTip: "第一天避免排太滿，預留體力適應氣候與交通節奏，順便在超商買好隔天早餐與飲料。",
+        proTip: "第一天已預留入境 1 小時與機場進市區 40 分鐘交通緩衝，避免排太滿。",
         rainyBackup: rainyBackupDefault,
         googleMapsUrl: dayMapsUrl,
       });
@@ -982,38 +1026,65 @@ export function mockSearchPoi(
         day: dayNum,
         city: `${prevCity} → ${city}`,
         theme: `跨城移動日：${prevCity} 飛往 ${city}`,
-        morning: `${prevCity} 飯店退房、採買在地伴手禮後前往機場`,
-        afternoon: `搭乘國內線班機由 ${prevCity} 抵達 ${city}，入住市區飯店`,
+        morning: `${prevCity} 飯店退房、搭車至機場（約 40 分）辦理國內線報到`,
+        afternoon: `搭乘國內線班機由 ${prevCity} 抵達 ${city}（飛行約 2 小時＋進市區 35 分）`,
         evening: `初探 ${city} 晚餐：「${food.name}」，必點：${food.mustTry[0]}`,
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
           { time: "09:30", activity: `${prevCity} 飯店退房與最後伴手禮採買`, detail: "液體類與大件戰利品記得先裝進托運行李箱。" },
-          { time: "11:30", activity: `前往 ${prevCity} 國內線航廈辦理報到`, detail: "日本國內線建議起飛前 60 分鐘抵達，機場美食街超好逛！", navUrl: makeNavUrl(`${prevCity} 機場`) },
-          { time: "13:30", activity: `搭乘國內線飛往 ${city}`, detail: "飛行時間約 2 小時，省下 8 小時拉車體力。" },
-          { time: "16:30", activity: `抵達 ${city} 並入住飯店`, detail: "稍作休息後輕裝出門逛街。", navUrl: makeNavUrl(`${city} 市中心`) },
-          { time: "18:30", activity: `${city} 首餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          { time: "10:40", transitFromPrev: "🚆 JR 快速 Airport 號（或函館市區巴士）往機場約 35–40 分", activity: `抵達 ${prevCity} 國內線航廈辦理報到`, detail: "日本國內線建議起飛前 60 分鐘抵達，新千歲機場國內線美食街超好逛！", navUrl: makeNavUrl(`${prevCity} 機場`) },
+          { time: "13:00", transitFromPrev: "✈️ 國內線直飛（新千歲 CTS / 函館 HKD → 大阪伊丹 ITM）約 1 小時 40 分 – 2 小時", activity: `抵達 ${city} 機場提領行李`, detail: "飛伊丹機場 (ITM) 領行李與搭巴士動線超快！" },
+          { time: "15:35", transitFromPrev: "🚌 伊丹機場利木津巴士直達梅田／難波約 30–35 分", activity: `抵達 ${city} 市區飯店 Check-in 休息`, detail: "4 人行李直接放巴士下層免扛樓梯，稍作休息後輕裝出門。", navUrl: makeNavUrl(`${city} 市中心`) },
+          { time: "18:00", transitFromPrev: "🚇 大阪地鐵／步行前往晚餐約 15 分", activity: `${city} 首餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
         ],
-        transitGuide: `若飛抵大阪伊丹機場 (ITM)，搭利木津巴士約 30 分鐘直達梅田／難波；飛抵關西機場 (KIX) 則搭南海電鐵 Rapi:t 或 JR HARUKA。`,
+        transitGuide: `若飛抵大阪伊丹機場 (ITM)，搭利木津巴士約 30 分鐘直達梅田／難波；飛抵關西機場 (KIX) 則搭南海電鐵 Rapi:t（38 分）或 JR HARUKA（35–50 分）。`,
         estimatedDailyBudgetTwd: 1100,
-        proTip: "4 人家庭移動行李較多，進市區時若有 4 件大行李可評估包車或直接搭直達利木津巴士，免扛樓梯最輕鬆！",
+        proTip: "跨城日已計入前後機場接駁、安檢候機與 2 小時飛行時間，晚上只排市區輕鬆吃美食最剛好！",
         rainyBackup: rainyBackupDefault,
         googleMapsUrl: dayMapsUrl,
+      });
+    } else if (isDefaultUsjDay) {
+      const usjFeatured = [
+        "kix-5",
+        ...featuredPoiIds.filter((id) => id !== "kix-5"),
+      ].slice(0, 6);
+      dailyItinerary.push({
+        day: dayNum,
+        city: "大阪",
+        theme: "日本環球影城 USJ 全日狂歡（任天堂／哈利波特）",
+        morning: "07:45 搭 JR 夢咲線（約 15–20 分）搶先抵達 USJ，入園抽任天堂整理券",
+        afternoon: "暢玩超級任天堂世界、哈利波特魔法世界與好萊塢雲霄飛車",
+        evening: "19:00 環球城步行街晚餐，搭 JR 返回市區飯店（約 20 分）",
+        companionNote: COMPANION_NOTES[companion],
+        featuredPoiIds: usjFeatured,
+        timeline: [
+          { time: "07:45", transitFromPrev: "🚆 JR 環狀線轉夢咲線「大阪 → 環球城站」約 15 分＋步行 5 分", activity: "抵達日本環球影城 USJ 提早排隊入園", detail: "開園前 45 分鐘抵達最有利，一過閘門立刻用 USJ 官方 App 抽超級任天堂世界整理券！", estimatedCostTwd: 2100, navUrl: makeNavUrl("Universal Studios Japan") },
+          { time: "09:30", transitFromPrev: "🚶 園區內步行至超級任天堂世界約 10 分", activity: "超級任天堂世界 & 奇諾比奧咖啡店", detail: "必玩瑪利歐賽車、咚奇剛瘋狂礦車與能量手環互動挑戰，青少年絕對玩瘋！", estimatedCostTwd: 550 },
+          { time: "13:30", transitFromPrev: "🚶 園區內步行至哈利波特園區約 8 分", activity: "哈利波特魔法世界 & 禁忌之旅", detail: "必喝無酒精奶油啤酒，順逛活米村魔杖互動區。", estimatedCostTwd: 320 },
+          { time: "16:30", transitFromPrev: "🚶 步行至好萊塢／小小兵／侏羅紀區約 8 分", activity: "飛天翼龍／好萊塢美夢 & 伴手禮掃貨", detail: "傍晚排隊時間通常縮短，可二刷熱門設施並順便辦園區免稅。", estimatedCostTwd: 300 },
+          { time: "19:15", transitFromPrev: "🚶 離園步行 3 分至 Universal CityWalk（回市區 JR 約 20 分）", activity: "Universal CityWalk 晚餐與輕鬆返程", detail: "園區外有大阪章魚燒博物館、Shake Shack、豬排與拉麵，吃完直接搭 JR 回飯店。", estimatedCostTwd: 500, navUrl: makeNavUrl("Universal CityWalk Osaka") },
+        ],
+        transitGuide: "從梅田（JR 大阪站）搭直通車約 12 分鐘直達「環球城站」；從難波搭阪神難波線至西九條轉 JR 夢咲線約 25 分鐘。",
+        estimatedDailyBudgetTwd: 3770,
+        proTip: "大阪親子（青少年）必排王牌行程！4 人同行建議提早 2 個月買票，並先在台灣裝好 USJ 官方 App 綁定 4 張門票 QR Code。",
+        rainyBackup: "USJ 大多數王牌設施（瑪利歐賽車、哈利波特禁忌之旅、小小兵、名偵探柯南 4D）皆為室內，備好輕便雨衣照樣玩得超盡興！",
+        googleMapsUrl: makeNavUrl("Universal Studios Japan"),
       });
     } else if (dayNum === totalDays) {
       dailyItinerary.push({
         day: dayNum,
         city,
         theme: `${city} 伴手禮採買 · 從容返程`,
-        morning: `飯店周邊補買免稅伴手禮與最後一杯在地咖啡`,
-        afternoon: `預留 2.5 小時搭機場特快前往 ${city} 機場辦理登機與退稅`,
+        morning: `飯店退房寄放行李，順逛周邊百貨或臨空城 Outlet（離機場 5 分鐘）`,
+        afternoon: `搭機場特快（約 40–50 分）提前 2.5 小時抵達 ${city} 機場辦理登機與退稅`,
         evening: `滿載而歸搭機返台`,
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
           { time: "09:30", activity: "飯店退房與行李秤重確認", detail: "確認免稅消耗品密封袋未拆封，行動電源全數手提登機。" },
-          { time: "10:30", activity: "最後補貨與輕鬆早午餐", detail: "藥妝、零食或車站限定伴手禮最後衝刺。", estimatedCostTwd: 450, navUrl: makeNavUrl(`${city} 車站 百貨`) },
-          { time: "13:00", activity: `搭機場特快前往 ${city} 國際航廈`, detail: "建議提早 2.5–3 小時抵達辦理托運與海關退稅。", estimatedCostTwd: 320, navUrl: makeNavUrl(`${city} 國際機場`) },
+          { time: "10:30", transitFromPrev: city === "大阪" ? "🚆 南海電鐵往「臨空城站」約 35 分（或留市區百貨 10 分）" : "🚇 地鐵往車站共構百貨約 15 分", activity: "最後補貨與輕鬆早午餐", detail: "藥妝、零食或臨空城 Outlet 最後衝刺，車站內皆有大型寄物櫃。", estimatedCostTwd: 450, navUrl: makeNavUrl(city === "大阪" ? "Rinku Premium Outlets" : `${city} 車站 百貨`) },
+          { time: "13:15", transitFromPrev: city === "大阪" ? "🚆 臨空城站 → 關西機場僅 1 站（5 分鐘）；市區直達約 40–50 分" : `🚆 機場特快前往 ${city} 國際航廈約 40 分`, activity: `抵達 ${city} 國際航廈辦理托運與退稅`, detail: "建議提早 2.5–3 小時抵達，預留排隊過安檢時間。", estimatedCostTwd: 320, navUrl: makeNavUrl(`${city} 國際機場`) },
           { time: "16:00", activity: "免稅店最後採買並登機返台", detail: "白色戀人、ROYCE、薯條三兄弟等熱門零食也可於出境免稅店一次購足。" },
         ],
         transitGuide: cityTransitDefault,
@@ -1023,24 +1094,26 @@ export function mockSearchPoi(
         googleMapsUrl: `https://www.google.com/maps/search/${encodeURIComponent(`${city} 機場`)}`,
       });
     } else {
+      const tr = getSpotTransit(spot.id, city);
+      const isLongExcursion = spot.id === "cts-4" || spot.id === "cts-12";
       dailyItinerary.push({
         day: dayNum,
         city,
         theme: `${spot.area} 深度散策 × 在地美食`,
-        morning: `08:30 避開人潮先訪「${spot.name}」（在地人比例 ${spot.localRatioPercent}%）`,
-        afternoon: `漫步 ${spot.area} 特色街區與咖啡店，保留彈性休息時間`,
+        morning: `08:30 出發前往「${spot.name}」（${tr.toSpot.replace(/^[^\s]+\s/, "")}）`,
+        afternoon: `漫步 ${spot.area} 特色街區與咖啡店，計入往返交通留足休息緩衝`,
         evening: `晚餐推薦「${food.name}」，必點：${food.mustTry.slice(0, 2).join("、")}`,
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
-          { time: "08:30", activity: `錯峰造訪：${spot.name}`, detail: `營業時間 ${spot.openingHours}；早點出發拍照人少、體驗最佳！必體驗：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 350, navUrl: makeNavUrl(`${city} ${spot.name}`) },
-          { time: "12:00", activity: `${spot.area} 周邊人氣午餐`, detail: "建議 11:30 前或 13:30 後錯開尖峰用餐，4 人同行較不用久候。", estimatedCostTwd: 420, navUrl: makeNavUrl(`${spot.area} 美食`) },
-          { time: "14:00", activity: `${spot.area} 街區探索與自由逛街`, detail: "安排潮流選物、甜點午茶或特色體驗，青少年也能各自逛得盡興。", estimatedCostTwd: 350, navUrl: makeNavUrl(`${spot.area}`) },
-          { time: "18:00", activity: `晚餐推薦：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%；必點：${food.mustTry.join("、")}。${food.reservationUrl ? "建議提前線上訂位。" : ""}`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          { time: "08:30", transitFromPrev: tr.toSpot, activity: `錯峰造訪：${spot.name}`, detail: `營業時間 ${spot.openingHours}；早點出發拍照人少！必體驗：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 350, navUrl: makeNavUrl(`${city} ${spot.name}`) },
+          { time: isLongExcursion ? "12:30" : "12:00", transitFromPrev: tr.toLunch, activity: `${spot.area} 周邊人氣午餐`, detail: "已預留移動時間，建議錯開尖峰用餐，4 人同行較不用久候。", estimatedCostTwd: 420, navUrl: makeNavUrl(`${spot.area} 美食`) },
+          { time: isLongExcursion ? "14:15" : "14:00", transitFromPrev: tr.toAfternoon, activity: `${spot.area} 街區探索與自由逛街`, detail: "安排潮流選物、甜點午茶或特色體驗，青少年也能各自逛得盡興。", estimatedCostTwd: 350, navUrl: makeNavUrl(`${spot.area}`) },
+          { time: isLongExcursion ? "19:00" : "18:00", transitFromPrev: tr.toDinner, activity: `晚餐推薦：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%；必點：${food.mustTry.join("、")}。${food.reservationUrl ? "建議提前線上訂位。" : ""}`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
         ],
         transitGuide: cityTransitDefault,
         estimatedDailyBudgetTwd: dailyBudget,
-        proTip: `${COMPANION_NOTES[companion]} 今日亮點「${spot.name}」建議預留 2.5–3 小時慢慢逛。`,
+        proTip: `${COMPANION_NOTES[companion]} 本日時間軸已預先計入各站交通時間，轉乘從容不趕場。`,
         rainyBackup: rainyBackupDefault,
         googleMapsUrl: dayMapsUrl,
       });

@@ -22,10 +22,13 @@ import {
   Loader2,
   Map,
   MapPin,
+  MessageSquareText,
   Navigation,
   PlaneTakeoff,
   Plus,
   Printer,
+  RotateCcw,
+  Send,
   ShieldAlert,
   Sparkles,
   TrainFront,
@@ -65,6 +68,20 @@ const COMPANION_OPTIONS: {
 
 const DIETARY_OPTIONS = ["不吃牛", "不吃豬", "素食友善", "無海鮮", "無堅果"];
 
+const REFINE_SUGGESTIONS = [
+  "早上晚一點出門（10:00 開始），步調輕鬆一點",
+  "Day 6 改去函館看百萬夜景與朝市",
+  "Day 9 安排日本環球影城 USJ",
+  "Day 11 安排京都嵐山一日遊",
+];
+
+interface RefineMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  changedDays?: number[];
+}
+
 export function TripDashboard({ initialReport }: TripDashboardProps) {
   const [originCode, setOriginCode] = useState(initialReport.input.originCode);
   const [destinationCodes, setDestinationCodes] = useState<string[]>(
@@ -81,9 +98,13 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
   );
 
   const [report, setReport] = useState<UnifiedTripReport>(initialReport);
+  const [baseReport, setBaseReport] = useState<UnifiedTripReport>(initialReport);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refineInput, setRefineInput] = useState("");
+  const [refining, setRefining] = useState(false);
+  const [refineMessages, setRefineMessages] = useState<RefineMessage[]>([]);
   const [showJson, setShowJson] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const [exportedNotion, setExportedNotion] = useState(false);
@@ -139,14 +160,69 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
         setError(json.error ?? "生成報告失敗，請稍後再試");
       } else {
         setReport(json.report);
+        setBaseReport(json.report);
         setHasGenerated(true);
         setSelectedDayNum(null);
         setSelectedPoiId(null);
+        setRefineMessages([]);
       }
     } catch {
       setError("連線發生問題，請稍後再試");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleRefineSubmit(overrideText?: string) {
+    const instruction = (overrideText ?? refineInput).trim();
+    if (!instruction || refining) return;
+
+    setRefineInput("");
+    setRefining(true);
+    setRefineMessages((prev) => [
+      ...prev,
+      { id: `u-${Date.now()}`, role: "user", text: instruction },
+    ]);
+
+    try {
+      const res = await fetch("/api/trip/refine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instruction, report }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setRefineMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            text: json.error ?? "調整失敗，請換個方式描述再試一次。",
+          },
+        ]);
+      } else {
+        setReport(json.updatedReport);
+        const days: number[] = Array.isArray(json.changedDays) ? json.changedDays : [];
+        setRefineMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            text: json.assistantReply,
+            changedDays: days,
+          },
+        ]);
+        if (days.length === 1) {
+          setSelectedDayNum(days[0]);
+        }
+      }
+    } catch {
+      setRefineMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: "assistant", text: "連線發生問題，請稍後再試。" },
+      ]);
+    } finally {
+      setRefining(false);
     }
   }
 
@@ -712,6 +788,112 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
             </p>
           </div>
         </div>
+
+        {/* Interactive Conversational Itinerary Adjustment Box */}
+        <Card className="print:hidden border-sky-200 bg-sky-50/40">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <MessageSquareText className="h-4 w-4 text-sky-600" />
+                AI 行程對話微調（直接輸入想法即時調整排程）
+              </div>
+              {refineMessages.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setReport(baseReport);
+                    setRefineMessages([]);
+                    setSelectedDayNum(null);
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  還原初始排程
+                </Button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {REFINE_SUGGESTIONS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  disabled={refining}
+                  onClick={() => void handleRefineSubmit(s)}
+                  className="cursor-pointer rounded-full border border-sky-200 bg-white px-2.5 py-1 text-xs font-medium text-sky-900 transition hover:border-sky-400 hover:bg-sky-50 disabled:opacity-50"
+                >
+                  ✨ {s}
+                </button>
+              ))}
+            </div>
+
+            {refineMessages.length > 0 && (
+              <div className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-border bg-white p-3 text-xs">
+                {refineMessages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col ${
+                      m.role === "user" ? "items-end" : "items-start"
+                    }`}
+                  >
+                    <div
+                      className={`max-w-[90%] rounded-xl px-3 py-2 ${
+                        m.role === "user"
+                          ? "bg-slate-900 text-white"
+                          : "border border-sky-100 bg-sky-50 text-slate-800"
+                      }`}
+                    >
+                      <p className="leading-relaxed">{m.text}</p>
+                      {m.changedDays && m.changedDays.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {m.changedDays.slice(0, 6).map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => setSelectedDayNum(d)}
+                              className="cursor-pointer rounded-full bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-500"
+                            >
+                              查看 Day {d} →
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleRefineSubmit();
+              }}
+              className="flex gap-2"
+            >
+              <Input
+                value={refineInput}
+                onChange={(e) => setRefineInput(e.target.value)}
+                placeholder="輸入想調整的內容（例：Day 9 排環球影城、早上 10 點再出門、想多吃拉麵）..."
+                className="bg-white"
+                disabled={refining}
+              />
+              <Button
+                type="submit"
+                disabled={refining || !refineInput.trim()}
+                className="shrink-0 bg-sky-600 text-white hover:bg-sky-500"
+              >
+                {refining ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+                調整排程
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
 
         {/* Sticky Mobile-Friendly Day Quick-Jump Bar (thumb swipe across 13 days) */}
         <div className="print:hidden sticky top-[64px] z-30 -mx-3.5 border-y border-border/80 bg-background/95 px-3.5 py-2.5 backdrop-blur-md sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0">

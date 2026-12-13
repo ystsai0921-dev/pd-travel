@@ -4,6 +4,7 @@ import type {
   PoiSearchParams,
   PoiSearchResult,
 } from "../types";
+import { parseTimeToMinutes, shiftTime } from "@/lib/trip/selected-flight";
 
 export interface DailyTimelineEntry {
   time: string;
@@ -894,30 +895,89 @@ export function mockSearchPoi(
     }
   }
 
-  // 依城市數平分天數，多點行程自動插入跨城移動日，並為「每一天」挑選 6 項專屬推薦
+  // 依城市數與使用者選擇的跨城移動日 (transferDay) 與移動方案 (domesticTransferMode) 動態排程
   const dailyItinerary: DailyScheduleSlot[] = [];
   const daysPerCity = Math.max(1, Math.floor(totalDays / cities.length));
+  const chosenTransferDay =
+    cities.length === 2 && params.transferDay
+      ? Math.min(totalDays - 1, Math.max(2, params.transferDay))
+      : cities.length === 2
+        ? Math.min(totalDays - 1, Math.max(2, daysPerCity + 1))
+        : null;
+  const transferMode = params.domesticTransferMode ?? "auto";
+
+  // 預先計算大阪在哪一天安排 USJ（避開跨城移動日、渡輪海上航行日與返程日）
+  const osakaUsjDay = (() => {
+    if (!cities.includes("大阪")) return null;
+    if (cities.length === 2 && chosenTransferDay && cities[1] === "大阪") {
+      // 若選渡輪，隔天 (chosenTransferDay + 1) 仍在海上航行至晚間才下船，故 USJ 順延至 +2 天
+      const offsetAfterTransfer = transferMode === "ferry" ? 2 : 1;
+      const ideal = chosenTransferDay + offsetAfterTransfer;
+      return ideal < totalDays ? ideal : Math.max(chosenTransferDay + 1, totalDays - 1);
+    }
+    const osakaDays: number[] = [];
+    for (let d = 1; d <= totalDays; d++) {
+      const cIdx = Math.min(cities.length - 1, Math.floor((d - 1) / daysPerCity));
+      if (cities[cIdx] === "大阪" && d !== totalDays) osakaDays.push(d);
+    }
+    return osakaDays.length >= 2 ? osakaDays[1] : (osakaDays[0] ?? null);
+  })();
 
   for (let dayNum = 1; dayNum <= totalDays; dayNum++) {
-    const cityIdx = Math.min(
-      cities.length - 1,
-      Math.floor((dayNum - 1) / daysPerCity)
-    );
+    let cityIdx: number;
+    let isTransferDay = false;
+    if (cities.length === 2 && chosenTransferDay !== null) {
+      if (dayNum < chosenTransferDay) {
+        cityIdx = 0;
+      } else if (dayNum === chosenTransferDay) {
+        cityIdx = 1;
+        isTransferDay = true;
+      } else {
+        cityIdx = 1;
+      }
+    } else {
+      cityIdx = Math.min(cities.length - 1, Math.floor((dayNum - 1) / daysPerCity));
+      isTransferDay =
+        cities.length > 1 && cityIdx > 0 && dayNum === cityIdx * daysPerCity + 1;
+    }
+
     const city = cities[cityIdx];
     const prevCity = cityIdx > 0 ? cities[cityIdx - 1] : null;
-    const isTransferDay =
-      cities.length > 1 &&
-      cityIdx > 0 &&
-      dayNum === cityIdx * daysPerCity + 1;
+    const isHakodatePreTransferDay =
+      cities.length === 2 &&
+      cities[0] === "札幌" &&
+      transferMode === "hkd-itm" &&
+      chosenTransferDay !== null &&
+      chosenTransferDay >= 3 &&
+      dayNum === chosenTransferDay - 1;
+    const isFerryArrivalDay =
+      cities.length === 2 &&
+      cities[0] === "札幌" &&
+      transferMode === "ferry" &&
+      chosenTransferDay !== null &&
+      dayNum === chosenTransferDay + 1 &&
+      dayNum < totalDays;
 
     const cityItems = cityPoiMap[city] ?? allItems;
-    // 依序輪替每日焦點景點與美食，並組出該日專屬 6 項深度推薦（不重複）
-    const cityDayOffset = dayNum - 1 - cityIdx * daysPerCity;
-    const spot = cityItems[(cityDayOffset * 2) % cityItems.length];
+    // 依序輪替每日焦點景點與美食，晚餐排除僅開白天的早市；若已有獨立 USJ 專日則避免其他天重複排入 USJ
+    const cityDayOffset =
+      cities.length === 2 && chosenTransferDay !== null
+        ? dayNum < chosenTransferDay
+          ? dayNum - 1
+          : Math.max(0, dayNum - chosenTransferDay)
+        : dayNum - 1 - cityIdx * daysPerCity;
+    const spotPool =
+      city === "大阪" && osakaUsjDay !== null
+        ? cityItems.filter((i) => i.id !== "kix-5")
+        : cityItems;
+    const spot = spotPool[(cityDayOffset * 2) % Math.max(1, spotPool.length)] ?? cityItems[0];
+    const isMorningOnlyMarket = (p: PoiItem) =>
+      /場外市場|木津卸賣市場|朝市/.test(p.name);
+    const dinnerCandidates = cityItems.filter(
+      (i) => i.category === "food" && !isMorningOnlyMarket(i) && i.id !== spot.id
+    );
     const food =
-      cityItems.find(
-        (i, idx) => i.category === "food" && idx >= cityDayOffset % cityItems.length && i.id !== spot.id
-      ) ??
+      dinnerCandidates[cityDayOffset % Math.max(1, dinnerCandidates.length)] ??
       cityItems.find((i) => i.category === "food" && i.id !== spot.id) ??
       cityItems[(cityDayOffset * 2 + 1) % cityItems.length];
 
@@ -985,64 +1045,252 @@ export function mockSearchPoi(
       );
     };
 
-    // 大阪行程預設安排一整天「日本環球影城 USJ」（排在大阪第 2 天，避開抵達與返程日）
-    const osakaDays = [];
-    for (let d = 1; d <= totalDays; d++) {
-      const cIdx = Math.min(cities.length - 1, Math.floor((d - 1) / daysPerCity));
-      if (cities[cIdx] === "大阪") osakaDays.push(d);
-    }
-    const defaultUsjDay =
-      osakaDays.length >= 3
-        ? osakaDays[1]
-        : osakaDays.length === 2
-          ? osakaDays[0]
-          : osakaDays[0];
-    const isDefaultUsjDay = city === "大阪" && !isTransferDay && dayNum !== totalDays && dayNum === defaultUsjDay;
+    // 大阪行程預設安排一整天「日本環球影城 USJ」（避開移動日與返程日）
+    const isDefaultUsjDay =
+      city === "大阪" && !isTransferDay && dayNum !== totalDays && dayNum === osakaUsjDay;
+
+    const lockedFlight = params.selectedFlight;
 
     if (dayNum === 1) {
+      const arriveTime = lockedFlight?.outboundArriveTime || "13:00";
+      const arriveMins = parseTimeToMinutes(arriveTime) ?? 780;
+      const departTrainTime = shiftTime(arriveTime, 60, "14:00");
+      const hotelTime = shiftTime(arriveTime, 105, "14:45");
+      const firstActivityTime = shiftTime(arriveTime, 145, "15:25");
+      const dinnerTime = arriveMins >= 960 ? shiftTime(arriveTime, 165, "19:30") : "18:30";
+      const isLateArrival = arriveMins >= 870; // 14:30 後才落地 → 改市區輕鬆逛＋晚餐，不硬排 17:00 打烊景點
+      const flightLabel = lockedFlight
+        ? `${lockedFlight.airline}${lockedFlight.outboundFlightNo ? ` ${lockedFlight.outboundFlightNo}` : ""}（${lockedFlight.outboundDepartTime} → ${arriveTime}）`
+        : null;
+
       dailyItinerary.push({
         day: dayNum,
         city,
-        theme: `抵達 ${city} · 輕量在地暖身`,
-        morning: `機場快線進 ${city} 市區飯店寄放行李（約 40 分車程），整理裝備`,
-        afternoon: `輕鬆造訪「${spot.name}」（在地人比例 ${spot.localRatioPercent}%）`,
-        evening: `晚餐推薦「${food.name}」，必點：${food.mustTry.slice(0, 2).join("、")}`,
+        theme: flightLabel
+          ? `抵達 ${city} · 依航班 ${arriveTime} 落地連動排程`
+          : `抵達 ${city} · 輕量在地暖身`,
+        morning: flightLabel
+          ? `搭乘 ${flightLabel} 抵達 ${city} 機場，預估 ${departTrainTime} 搭機場快線進市區`
+          : `機場快線進 ${city} 市區飯店寄放行李（約 40 分車程），整理裝備`,
+        afternoon: isLateArrival
+          ? `${hotelTime} 抵達飯店 Check-in 稍作休息，傍晚漫步市區商店街（避開 17:00 打烊景點）`
+          : `${hotelTime} 抵達飯店寄放行李，輕鬆造訪「${spot.name}」（在地人比例 ${spot.localRatioPercent}%）`,
+        evening: `${dinnerTime} 首日晚餐推薦「${food.name}」，必點：${food.mustTry.slice(0, 2).join("、")}`,
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
-          { time: "13:00", activity: `抵達 ${city} 機場與入境提領行李`, detail: "提前準備好 Visit Japan Web QR Code，入境＋領行李預估 50–60 分鐘。", navUrl: makeNavUrl(`${city} 機場`) },
-          { time: "14:10", transitFromPrev: city === "札幌" ? "🚆 JR 快速 Airport 號（新千歲 → 札幌站）約 37 分" : `🚆 機場快線直達 ${city} 市區約 40 分`, activity: "抵達市區飯店辦理寄放行李", detail: "先寄放行李並確認周邊超商與地鐵出口位置。", estimatedCostTwd: 260, navUrl: makeNavUrl(`${city} 車站`) },
-          { time: "15:20", transitFromPrev: "🚇 地鐵＋步行前往暖身景點約 20 分", activity: `暖身行程：${spot.name}`, detail: `營業時間 ${spot.openingHours}；必看／必試：${spot.mustTry.join("、")}。`, estimatedCostTwd: spot.estimatedCostTwd ?? 250, navUrl: makeNavUrl(`${city} ${spot.name}`) },
-          { time: "18:15", transitFromPrev: "🚇 地鐵／步行前往晚餐餐廳約 18 分", activity: `首日晚餐：${food.name}`, detail: `在地人比例 ${food.localRatioPercent}%，必點 ${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 550, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          {
+            time: arriveTime,
+            activity: flightLabel
+              ? `航班降落 ${city} 機場：${flightLabel}`
+              : `抵達 ${city} 機場與入境提領行李`,
+            detail: "提前準備好 Visit Japan Web QR Code，入境＋領行李預估 55–60 分鐘。",
+            navUrl: makeNavUrl(`${city} 機場`),
+          },
+          {
+            time: departTrainTime,
+            transitFromPrev:
+              city === "札幌"
+                ? "🚆 JR 快速 Airport 號（新千歲 → 札幌站）約 37 分"
+                : `🚆 機場快線直達 ${city} 市區約 40 分`,
+            activity: `預計 ${hotelTime} 抵達市區飯店辦理 Check-in`,
+            detail: "先放好行李並確認周邊超商與地鐵出口位置。",
+            estimatedCostTwd: 260,
+            navUrl: makeNavUrl(`${city} 車站`),
+          },
+          ...(isLateArrival
+            ? [
+                {
+                  time: firstActivityTime,
+                  transitFromPrev: "🚶 飯店步行逛市區商店街約 8 分",
+                  activity: `${city} 市區輕鬆散策（貍小路／大通或車站百貨）`,
+                  detail: `因航班 ${arriveTime} 落地，進市區已近傍晚，改排營業至晚間的街區最從容！`,
+                  estimatedCostTwd: 200,
+                  navUrl: makeNavUrl(city === "札幌" ? "狸小路商店街" : `${city} 車站`),
+                },
+              ]
+            : [
+                {
+                  time: firstActivityTime,
+                  transitFromPrev: "🚇 地鐵＋步行前往暖身景點約 20 分",
+                  activity: `暖身行程：${spot.name}`,
+                  detail: `營業時間 ${spot.openingHours}；必看／必試：${spot.mustTry.join("、")}。`,
+                  estimatedCostTwd: spot.estimatedCostTwd ?? 250,
+                  navUrl: makeNavUrl(`${city} ${spot.name}`),
+                },
+              ]),
+          {
+            time: dinnerTime,
+            transitFromPrev: "🚇 地鐵／步行前往晚餐餐廳約 15 分",
+            activity: `首日晚餐：${food.name}`,
+            detail: `在地人比例 ${food.localRatioPercent}%，必點 ${food.mustTry.join("、")}。`,
+            estimatedCostTwd: food.estimatedCostTwd ?? 550,
+            navUrl: makeNavUrl(`${city} ${food.name}`),
+          },
         ],
         transitGuide: cityTransitDefault,
         estimatedDailyBudgetTwd: dailyBudget,
-        proTip: "第一天已預留入境 1 小時與機場進市區 40 分鐘交通緩衝，避免排太滿。",
+        proTip: flightLabel
+          ? `已依您鎖定的 ${arriveTime} 落地時間自動推算入境與進市區動線，完全不會排到趕不上或已打烊的景點！`
+          : "第一天已預留入境 1 小時與機場進市區 40 分鐘交通緩衝，避免排太滿。",
         rainyBackup: rainyBackupDefault,
         googleMapsUrl: dayMapsUrl,
       });
-    } else if (isTransferDay && prevCity) {
+    } else if (isHakodatePreTransferDay) {
+      const hkdFeatured = [
+        "cts-14",
+        "cts-15",
+        "cts-13",
+        "cts-12",
+        ...featuredPoiIds.filter((id) => !["cts-14", "cts-15", "cts-13", "cts-12"].includes(id)),
+      ].slice(0, 6);
       dailyItinerary.push({
         day: dayNum,
-        city: `${prevCity} → ${city}`,
-        theme: `跨城移動日：${prevCity} 飛往 ${city}`,
-        morning: `${prevCity} 飯店退房、搭車至機場（約 40 分）辦理國內線報到`,
-        afternoon: `搭乘國內線班機由 ${prevCity} 抵達 ${city}（飛行約 2 小時＋進市區 35 分）`,
-        evening: `初探 ${city} 晚餐：「${food.name}」，必點：${food.mustTry[0]}`,
+        city: "札幌 → 函館",
+        theme: "南下函館移動日 × 幸運小丑漢堡 × 函館山百萬夜景",
+        morning: "08:30 札幌退房，搭 JR 北斗特急南下函館（約 3 小時 45 分；或自駕途經洞爺湖）",
+        afternoon: "12:30 抵達函館寄放行李，午餐吃函館限定幸運小丑漢堡，漫步金森紅磚倉庫與八幡坂",
+        evening: "17:45 搭函館山纜車賞世界三大百萬夜景，當晚住函館站前（隔天早起逛朝市最順！）",
+        companionNote: COMPANION_NOTES[companion],
+        featuredPoiIds: hkdFeatured,
+        timeline: [
+          { time: "08:30", transitFromPrev: "🚆 JR 北斗特急「札幌 → 函館」約 3 小時 45 分（沿途賞噴火灣海景）", activity: "從札幌搭 JR 特急南下前往函館", detail: "出發前在札幌站買好鐵路便當與零食；4 人同行可選指定席面對面座位。", estimatedCostTwd: 1950, navUrl: makeNavUrl("函館駅") },
+          { time: "12:30", transitFromPrev: "🚶 函館站寄放行李後步行／市電前往灣區約 12 分", activity: "午餐：幸運小丑漢堡（函館限定）", detail: "必點中華炸雞漢堡配起司肉醬薯條，份量超飽足！", estimatedCostTwd: 260, navUrl: makeNavUrl("ラッキーピエロ ベイエリア本店") },
+          { time: "14:30", transitFromPrev: "🚶 步行逛金森紅磚倉庫＆元町教堂群約 8 分", activity: "金森紅磚倉庫 & 八幡坂散策", detail: "海灣紅磚建築、必吃起司蛋糕與筆直看海坡道拍照。", estimatedCostTwd: 300, navUrl: makeNavUrl("金森赤レンガ倉庫") },
+          { time: "17:45", transitFromPrev: "🚶 步行至函館山纜車山麓站約 10 分（纜車上山 3 分）", activity: "函館山纜車 × 世界三大百萬夜景", detail: "日落前 45 分鐘上山卡位，欣賞雙海灣百萬夜景後回函館站前飯店。", estimatedCostTwd: 420, navUrl: makeNavUrl("函館山展望台") },
+        ],
+        transitGuide: "因您選擇隔天從「函館 HKD 直飛大阪 ITM」，系統已自動將前一天排為札幌→函館移動日，完全不走回頭路！",
+        estimatedDailyBudgetTwd: 2930,
+        proTip: "當晚住函館站前飯店，隔天早上步行 2 分鐘就能去函館朝市吃海鮮早餐，吃完 20 分鐘直達函館機場！",
+        rainyBackup: "若函館山起霧或下雨，可先在金森紅磚倉庫室內商場逛街，並透過函館山即時影像確認能見度再上山。",
+        googleMapsUrl: makeNavUrl("函館山展望台"),
+      });
+    } else if (isTransferDay && prevCity) {
+      if (transferMode === "hkd-itm" && prevCity === "札幌") {
+        const hkdTransferFeatured = [
+          "cts-15",
+          "cts-14",
+          ...featuredPoiIds.filter((id) => !["cts-15", "cts-14"].includes(id)),
+        ].slice(0, 6);
+        dailyItinerary.push({
+          day: dayNum,
+          city: `函館 → ${city}`,
+          theme: `函館朝市早餐 × 函館 (HKD) 直飛 ${city} (ITM)`,
+          morning: "07:30 步行 2 分鐘逛函館朝市釣活烏賊吃海鮮早餐，10:15 搭巴士往函館機場（僅 20 分）",
+          afternoon: `12:30 搭 ANA / JAL 國內線由函館 (HKD) 直飛 ${city} 伊丹機場 (ITM)（約 1 小時 35 分）`,
+          evening: `14:40 抵市區飯店休息，晚間初探 ${city}：「${food.name}」`,
+          companionNote: COMPANION_NOTES[companion],
+          featuredPoiIds: hkdTransferFeatured,
+          timeline: [
+            { time: "07:30", transitFromPrev: "🚶 函館站前飯店步行 2 分鐘即達", activity: "函館朝市釣活烏賊 & 澎湃海鮮早餐", detail: "現釣現切透明活烏賊、海鮮丼與現切哈密瓜一次滿足！", estimatedCostTwd: 480, navUrl: makeNavUrl("函館朝市") },
+            { time: "10:15", transitFromPrev: "🚌 函館站前搭帝產接駁巴士往函館機場僅約 20 分鐘", activity: "抵達函館機場 (HKD) 辦理國內線托運", detail: "函館機場小巧動線快，起飛前 60 分鐘抵達就很充裕。", estimatedCostTwd: 110, navUrl: makeNavUrl("函館機場") },
+            { time: "12:30", transitFromPrev: "✈️ ANA / JAL 國內線直飛（函館 HKD → 大阪伊丹 ITM）約 1 小時 35 分", activity: `抵達 ${city} 伊丹機場 (ITM) 提領行李`, detail: "不走回頭路折返札幌，直接降落離大阪市區最近的伊丹機場！" },
+            { time: "14:40", transitFromPrev: "🚌 伊丹機場利木津巴士直達梅田／難波約 30 分鐘", activity: `抵達 ${city} 市區飯店 Check-in 休息`, detail: "4 人行李放巴士下層免扛樓梯，稍作休息後輕鬆出門。", navUrl: makeNavUrl(`${city} 梅田`) },
+            { time: "18:00", transitFromPrev: "🚇 大阪地鐵／步行前往晚餐約 15 分", activity: `${city} 首餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          ],
+          transitGuide: "函館站 → 函館機場巴士僅 20 分鐘；飛抵大阪伊丹 (ITM) 後搭利木津巴士 30 分鐘直達梅田／難波。",
+          estimatedDailyBudgetTwd: 1200,
+          proTip: "您選擇的「HKD → ITM」是最不走回頭路的北海道南下神動線，上午吃朝市、下午就已在大阪逛街！",
+          rainyBackup: rainyBackupDefault,
+          googleMapsUrl: dayMapsUrl,
+        });
+      } else if (transferMode === "ferry" && prevCity === "札幌") {
+        dailyItinerary.push({
+          day: dayNum,
+          city: `${prevCity} → 渡輪（夜航）`,
+          theme: "新日本海渡輪登船日（小樽／苫小牧東港 23:30 啟航）",
+          morning: "札幌退房後白天仍可輕鬆逛小樽運河或採買船上零食、北海道牛奶與土產",
+          afternoon: "傍晚於小樽／札幌享用晚餐，21:00 前往港口辦理登船手續（開船前 90 分報到）",
+          evening: "23:30 準時啟航！船上泡展望大浴場、在 4 人船艙過夜（預計航行約 21 小時）",
+          companionNote: COMPANION_NOTES[companion],
+          featuredPoiIds,
+          timeline: [
+            { time: "10:00", activity: "札幌退房 & 小樽／市區最後採買", detail: "可在超商與超市買好船上點心、北海道布丁、水果與泡麵帶上船。", navUrl: makeNavUrl("小樽運河") },
+            { time: "18:00", transitFromPrev: "🚆 JR 快速往小樽站約 35 分（或往苫小牧約 55 分）", activity: "港口周邊輕鬆晚餐", detail: "吃飽再上船最舒服，也避免船上宵夜排隊。", estimatedCostTwd: 450 },
+            { time: "21:30", transitFromPrev: "🚌 港口接駁巴士／計程車往渡輪碼頭約 10–15 分", activity: "抵達渡輪碼頭辦理登船報到", detail: "新日本海渡輪（小樽→舞鶴／苫小牧東→敦賀）多為 23:30 深夜發船，建議提前 90 分報到。", navUrl: makeNavUrl("小樽フェリーターミナル") },
+            { time: "23:30", transitFromPrev: "🚢 新日本海渡輪啟航（航程約 21 小時，隔日晚間抵達關西港口）", activity: "啟航夜宿船艙！體驗日本海夜航", detail: "推薦預約 4 人個室睡得安穩，省下一晚飯店住宿費。", estimatedCostTwd: 3500 },
+          ],
+          transitGuide: "新日本海渡輪單程約 21 小時（23:30 出航 → 隔天 20:30–21:15 靠岸），故隔天已自動安排為「海上慢旅＋下船轉乘日」，不會硬塞大阪白日行程！",
+          estimatedDailyBudgetTwd: 3950,
+          proTip: "記得攜帶暈船藥與輕便拖鞋（在船內走動去大浴場超方便），船上行動網路收訊較弱可先離線下載影片。",
+          rainyBackup: "全程皆在大型客輪室內空間活動（出發前請確認海象開航公告）。",
+          googleMapsUrl: makeNavUrl("小樽フェリーターミナル"),
+        });
+      } else if (transferMode === "shinkansen" && prevCity === "札幌") {
+        dailyItinerary.push({
+          day: dayNum,
+          city: `${prevCity} → 新幹線 → ${city}`,
+          theme: `JR 鐵道縱貫移動日（札幌 → 新函館北斗 → 東京 → 新大阪）`,
+          morning: "07:30 札幌站搭 JR 北斗特急至新函館北斗，轉乘北海道／東北新幹線",
+          afternoon: "東京站轉乘東海道新幹線「希望號」直奔新大阪（沿途欣賞富士山）",
+          evening: `晚間抵達 ${city} 市區入住，享用「${food.name}」`,
+          companionNote: COMPANION_NOTES[companion],
+          featuredPoiIds,
+          timeline: [
+            { time: "07:30", transitFromPrev: "🚆 JR 北斗特急「札幌 → 新函館北斗」約 3 小時 30 分", activity: "札幌站出發展開日本鐵道縱貫", detail: "準備好北海道鐵路便當在車上享用。", navUrl: makeNavUrl("札幌駅") },
+            { time: "11:20", transitFromPrev: "🚅 北海道＋東北新幹線「新函館北斗 → 東京」約 4 小時", activity: "穿越青函海底隧道直奔東京站", detail: "於東京站轉乘東海道新幹線，順便買東京人氣便當。" },
+            { time: "16:00", transitFromPrev: "🚅 東海道新幹線「東京 → 新大阪」約 2 小時 30 分", activity: `抵達新大阪站轉地鐵入住飯店`, detail: "選右側 E 席有機會遠眺富士山！", navUrl: makeNavUrl("新大阪駅") },
+            { time: "19:15", transitFromPrev: "🚇 大阪地鐵約 15 分", activity: `${city} 晚餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          ],
+          transitGuide: "全程鐵道約 9.5–10.5 小時，建議搭配 JR Pass 並提前預約特大行李放置處座位。",
+          estimatedDailyBudgetTwd: 2200,
+          proTip: "若覺得單日拉車太長，也可在東京或仙台加停 1 晚拆分體力。",
+          rainyBackup: "全程搭乘鐵路不受風雨影響。",
+          googleMapsUrl: makeNavUrl("新大阪駅"),
+        });
+      } else {
+        const isKixFlight = transferMode === "cts-kix";
+        dailyItinerary.push({
+          day: dayNum,
+          city: `${prevCity} → ${city}`,
+          theme: isKixFlight
+            ? `跨城移動日：新千歲 (CTS) 廉航直飛關西 (KIX)`
+            : `跨城移動日：新千歲 (CTS) 直飛 ${city} 伊丹 (ITM)`,
+          morning: `${prevCity} 飯店退房、搭 JR 快速往新千歲機場（約 37 分）逛國內線美食街`,
+          afternoon: isKixFlight
+            ? `搭乘樂桃／捷星由新千歲 (CTS) 直飛關西機場 (KIX)（約 2 小時 10 分＋進市區 45 分）`
+            : `搭乘 ANA / JAL 由新千歲 (CTS) 直飛大阪伊丹 (ITM)（約 2 小時＋巴士進市區 30 分）`,
+          evening: `初探 ${city} 晚餐：「${food.name}」，必點：${food.mustTry[0]}`,
+          companionNote: COMPANION_NOTES[companion],
+          featuredPoiIds,
+          timeline: [
+            { time: "09:30", activity: `${prevCity} 飯店退房與最後伴手禮採買`, detail: "液體類與大件戰利品記得先裝進托運行李箱。" },
+            { time: "10:40", transitFromPrev: "🚆 JR 快速 Airport 號（札幌 → 新千歲機場）約 37 分", activity: `抵達新千歲國內線航廈辦理報到`, detail: "新千歲國內線美食街超好逛（拉麵道場、現烤起司塔、霜淇淋）！", navUrl: makeNavUrl("新千歲機場") },
+            { time: "13:00", transitFromPrev: isKixFlight ? "✈️ 國內線直飛（新千歲 CTS → 關西 KIX）約 2 小時 10 分" : "✈️ ANA / JAL 國內線直飛（新千歲 CTS → 大阪伊丹 ITM）約 2 小時", activity: `抵達 ${city} 機場提領行李`, detail: isKixFlight ? "關西機場轉乘南海電鐵 Rapi:t 或 JR HARUKA 進市區。" : "伊丹機場 (ITM) 領行李與搭巴士動線超快！" },
+            { time: "15:40", transitFromPrev: isKixFlight ? "🚆 南海電鐵 Rapi:t（關西機場 → 難波）約 38 分" : "🚌 伊丹機場利木津巴士直達梅田／難波約 30 分", activity: `抵達 ${city} 市區飯店 Check-in 休息`, detail: "4 人行李搭直達車免扛樓梯，稍作休息後輕裝出門。", navUrl: makeNavUrl(`${city} 市中心`) },
+            { time: "18:00", transitFromPrev: "🚇 大阪地鐵／步行前往晚餐約 15 分", activity: `${city} 首餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          ],
+          transitGuide: isKixFlight
+            ? "新千歲 → 關西機場後，搭南海電鐵 Rapi:t（38 分到難波）或 JR HARUKA（35 分到天王寺／45 分到大阪）。"
+            : "新千歲 → 大阪伊丹 (ITM) 後，搭利木津巴士約 30 分鐘直達梅田／難波。",
+          estimatedDailyBudgetTwd: 1100,
+          proTip: "跨城日已計入前後機場接駁、安檢候機與 2 小時飛行時間，晚上只排市區輕鬆吃美食最剛好！",
+          rainyBackup: rainyBackupDefault,
+          googleMapsUrl: dayMapsUrl,
+        });
+      }
+    } else if (isFerryArrivalDay) {
+      dailyItinerary.push({
+        day: dayNum,
+        city: `渡輪 → ${city}`,
+        theme: `日本海海上慢旅 × 晚間靠岸轉乘進 ${city}`,
+        morning: "海上巡航日！睡到自然醒看日本海景、泡展望大浴場與船上早午餐",
+        afternoon: "甲板吹海風、船上電影院／交誼廳放空休息，為明天大阪行程充電",
+        evening: `20:30 抵達敦賀／舞鶴港下船，搭接駁車＋JR 特急約 1.5 小時進 ${city} 入住飯店`,
         companionNote: COMPANION_NOTES[companion],
         featuredPoiIds,
         timeline: [
-          { time: "09:30", activity: `${prevCity} 飯店退房與最後伴手禮採買`, detail: "液體類與大件戰利品記得先裝進托運行李箱。" },
-          { time: "10:40", transitFromPrev: "🚆 JR 快速 Airport 號（或函館市區巴士）往機場約 35–40 分", activity: `抵達 ${prevCity} 國內線航廈辦理報到`, detail: "日本國內線建議起飛前 60 分鐘抵達，新千歲機場國內線美食街超好逛！", navUrl: makeNavUrl(`${prevCity} 機場`) },
-          { time: "13:00", transitFromPrev: "✈️ 國內線直飛（新千歲 CTS / 函館 HKD → 大阪伊丹 ITM）約 1 小時 40 分 – 2 小時", activity: `抵達 ${city} 機場提領行李`, detail: "飛伊丹機場 (ITM) 領行李與搭巴士動線超快！" },
-          { time: "15:35", transitFromPrev: "🚌 伊丹機場利木津巴士直達梅田／難波約 30–35 分", activity: `抵達 ${city} 市區飯店 Check-in 休息`, detail: "4 人行李直接放巴士下層免扛樓梯，稍作休息後輕裝出門。", navUrl: makeNavUrl(`${city} 市中心`) },
-          { time: "18:00", transitFromPrev: "🚇 大阪地鐵／步行前往晚餐約 15 分", activity: `${city} 首餐：${food.name}`, detail: `必點：${food.mustTry.join("、")}。`, estimatedCostTwd: food.estimatedCostTwd ?? 600, navUrl: makeNavUrl(`${city} ${food.name}`) },
+          { time: "08:30", activity: "船上慢活早午餐 & 展望大浴場", detail: "邊泡湯邊看一望無際的日本海，是搭飛機完全體驗不到的郵輪感慢旅。", estimatedCostTwd: 350 },
+          { time: "13:00", activity: "甲板觀景 & 船上自由休閒時光", detail: "青少年可在船上遊戲區／展望廳看海聊天，完全不趕行程。" },
+          { time: "18:00", activity: "船上晚餐 & 整理行李準備靠岸", detail: "靠岸前 30 分鐘船上會廣播提醒下船動線。", estimatedCostTwd: 450 },
+          { time: "20:30", transitFromPrev: "🚢 航行約 21 小時後靠岸敦賀港（或舞鶴港 21:15）", activity: "下船轉乘港口巴士往 JR 車站", detail: "港口有配合渡輪時刻的接駁巴士或計程車往 JR 敦賀／東舞鶴站（約 10–15 分）。", navUrl: makeNavUrl("敦賀港フェリーターミナル") },
+          { time: "21:30", transitFromPrev: "🚆 JR 特急雷鳥號（敦賀 → 大阪）約 1 小時 20 分", activity: `晚間抵達 ${city} 市區飯店 Check-in`, detail: "若帶大行李不想太晚拉車，也可選擇先住敦賀站前飯店一晚、隔早再輕鬆進大阪！", estimatedCostTwd: 950, navUrl: makeNavUrl("大阪駅") },
         ],
-        transitGuide: `若飛抵大阪伊丹機場 (ITM)，搭利木津巴士約 30 分鐘直達梅田／難波；飛抵關西機場 (KIX) 則搭南海電鐵 Rapi:t（38 分）或 JR HARUKA（35–50 分）。`,
-        estimatedDailyBudgetTwd: 1100,
-        proTip: "跨城日已計入前後機場接駁、安檢候機與 2 小時飛行時間，晚上只排市區輕鬆吃美食最剛好！",
-        rainyBackup: rainyBackupDefault,
-        googleMapsUrl: dayMapsUrl,
+        transitGuide: "敦賀港 → JR 敦賀站約 10 分鐘，搭 JR 雷鳥號特急約 1 小時 20 分直達大阪站；舞鶴港則搭巴士＋JR 特急約 2 小時進大阪。",
+        estimatedDailyBudgetTwd: 1750,
+        proTip: "已完整計入 21 小時航程與下船轉乘時間，因此大阪 USJ 已自動順延至隔天早上，絕不會還在海上就趕去排隊！",
+        rainyBackup: "整日皆在船內與車站列車移動，完全不受天候影響。",
+        googleMapsUrl: makeNavUrl("敦賀港フェリーターミナル"),
       });
     } else if (isDefaultUsjDay) {
       const usjFeatured = [
@@ -1072,24 +1320,61 @@ export function mockSearchPoi(
         googleMapsUrl: makeNavUrl("Universal Studios Japan"),
       });
     } else if (dayNum === totalDays) {
+      const returnDepart = lockedFlight?.returnDepartTime || "16:00";
+      const returnMins = parseTimeToMinutes(returnDepart) ?? 960;
+      const airportArriveBy = shiftTime(returnDepart, -150, "13:30"); // 提前 2.5 小時抵機場
+      const leaveCityBy = shiftTime(returnDepart, -200, "12:40"); // 提前 3 小時 20 分從市區出發
+      const isEarlyReturn = returnMins <= 750; // 12:30 前起飛 = 早班機
+      const isEveningReturn = returnMins >= 1020; // 17:00 後起飛 = 晚班機，可逛臨空城 Outlet！
+      const returnFlightLabel = lockedFlight
+        ? `${lockedFlight.airline}${lockedFlight.returnFlightNo ? ` ${lockedFlight.returnFlightNo}` : ""}（${returnDepart} → ${lockedFlight.returnArriveTime}）`
+        : null;
+
       dailyItinerary.push({
         day: dayNum,
         city,
-        theme: `${city} 伴手禮採買 · 從容返程`,
-        morning: `飯店退房寄放行李，順逛周邊百貨或臨空城 Outlet（離機場 5 分鐘）`,
-        afternoon: `搭機場特快（約 40–50 分）提前 2.5 小時抵達 ${city} 機場辦理登機與退稅`,
-        evening: `滿載而歸搭機返台`,
+        theme: returnFlightLabel
+          ? `返程日 · 依 ${returnDepart} 起飛自動倒推機場動線`
+          : `${city} 伴手禮採買 · 從容返程`,
+        morning: isEarlyReturn
+          ? `早班機注意！最晚 ${leaveCityBy} 從飯店出發往機場（${airportArriveBy} 前抵航廈）`
+          : isEveningReturn
+            ? `退房寄放行李，10:30 前往臨空城 Outlet 盡情掃貨（離機場僅 1 站 5 分鐘！）`
+            : `飯店退房整理行李，最晚 ${leaveCityBy} 搭機場特快出發（${airportArriveBy} 抵機場）`,
+        afternoon: returnFlightLabel
+          ? `搭乘 ${returnFlightLabel} 滿載而歸返台`
+          : `提前 2.5 小時抵達 ${city} 機場辦理登機、退稅與免稅店採買`,
+        evening: isEveningReturn
+          ? `搭乘 ${returnDepart} 班機返台，平安回家！`
+          : `順利返抵溫暖的家`,
         companionNote: COMPANION_NOTES[companion],
-        featuredPoiIds,
-        timeline: [
-          { time: "09:30", activity: "飯店退房與行李秤重確認", detail: "確認免稅消耗品密封袋未拆封，行動電源全數手提登機。" },
-          { time: "10:30", transitFromPrev: city === "大阪" ? "🚆 南海電鐵往「臨空城站」約 35 分（或留市區百貨 10 分）" : "🚇 地鐵往車站共構百貨約 15 分", activity: "最後補貨與輕鬆早午餐", detail: "藥妝、零食或臨空城 Outlet 最後衝刺，車站內皆有大型寄物櫃。", estimatedCostTwd: 450, navUrl: makeNavUrl(city === "大阪" ? "Rinku Premium Outlets" : `${city} 車站 百貨`) },
-          { time: "13:15", transitFromPrev: city === "大阪" ? "🚆 臨空城站 → 關西機場僅 1 站（5 分鐘）；市區直達約 40–50 分" : `🚆 機場特快前往 ${city} 國際航廈約 40 分`, activity: `抵達 ${city} 國際航廈辦理托運與退稅`, detail: "建議提早 2.5–3 小時抵達，預留排隊過安檢時間。", estimatedCostTwd: 320, navUrl: makeNavUrl(`${city} 國際機場`) },
-          { time: "16:00", activity: "免稅店最後採買並登機返台", detail: "白色戀人、ROYCE、薯條三兄弟等熱門零食也可於出境免稅店一次購足。" },
-        ],
+        featuredPoiIds:
+          city === "大阪" && isEveningReturn
+            ? ["kix-14", ...featuredPoiIds.filter((id) => id !== "kix-14")].slice(0, 6)
+            : featuredPoiIds,
+        timeline: isEarlyReturn
+          ? [
+              { time: shiftTime(returnDepart, -240, "07:00"), activity: "飯店退房 & 行李最後檢查", detail: "確認免稅品密封袋未拆、行動電源全數手提登機。" },
+              { time: leaveCityBy, transitFromPrev: `🚆 機場特快直達 ${city} 國際航廈約 45–50 分`, activity: `預計 ${airportArriveBy} 抵達國際航廈報到`, detail: "早班機尖峰安檢排隊較長，建議準時出發！", estimatedCostTwd: 320, navUrl: makeNavUrl(`${city} 國際機場`) },
+              { time: returnDepart, activity: returnFlightLabel ? `起飛返台：${returnFlightLabel}` : "登機返台", detail: "出境免稅店最後補買伴手禮，平安返抵國門。" },
+            ]
+          : isEveningReturn
+            ? [
+                { time: "09:30", activity: "飯店退房與行李打包確認", detail: "確認液體與大件戰利品裝箱，行動電源隨身攜帶。" },
+                { time: "10:30", transitFromPrev: city === "大阪" ? "🚆 南海電鐵往「臨空城站」約 35 分" : "🚇 地鐵往車站百貨約 15 分", activity: city === "大阪" ? "臨空城 Rinku Premium Outlets 掃貨＋午餐" : "車站共構百貨最後採買", detail: "車站有大型行李寄物櫃，超過 250 個品牌最後衝刺！", estimatedCostTwd: 600, navUrl: makeNavUrl(city === "大阪" ? "Rinku Premium Outlets" : `${city} 車站 百貨`) },
+                { time: shiftTime(returnDepart, -165, "15:15"), transitFromPrev: city === "大阪" ? "🚆 臨空城站 → 關西機場僅 1 站（5 分鐘）" : `🚆 機場特快約 40 分`, activity: `預計 ${airportArriveBy} 抵達國際航廈辦理托運與退稅`, detail: "提前 2.5 小時抵達最從容。", estimatedCostTwd: 320, navUrl: makeNavUrl(`${city} 國際機場`) },
+                { time: returnDepart, activity: returnFlightLabel ? `起飛返台：${returnFlightLabel}` : "登機返台", detail: "滿載戰利品平安返台！" },
+              ]
+            : [
+                { time: "09:00", activity: "飯店退房與行李秤重確認", detail: "確認免稅消耗品密封袋未拆封，行動電源全數手提登機。" },
+                { time: leaveCityBy, transitFromPrev: `🚆 機場特快前往 ${city} 國際航廈約 45–50 分`, activity: `預計 ${airportArriveBy} 抵達國際航廈辦理托運與退稅`, detail: "預留 2.5 小時辦理報到、安檢與逛出境免稅店。", estimatedCostTwd: 320, navUrl: makeNavUrl(`${city} 國際機場`) },
+                { time: returnDepart, activity: returnFlightLabel ? `起飛返台：${returnFlightLabel}` : "登機返台", detail: "白色戀人、ROYCE、薯條三兄弟等熱門零食也可於出境免稅店一次購足。" },
+              ],
         transitGuide: cityTransitDefault,
         estimatedDailyBudgetTwd: 900,
-        proTip: "護照與退稅單據集中在同一個隨身透明夾，過海關與登機門最不會手忙腳亂。",
+        proTip: returnFlightLabel
+          ? `已依您鎖定的 ${returnDepart} 回程起飛時間自動倒推：最晚 ${leaveCityBy} 從市區出發，${airportArriveBy} 抵達機場最安心！`
+          : "護照與退稅單據集中在同一個隨身透明夾，過海關與登機門最不會手忙腳亂。",
         rainyBackup: "回程日可直接在車站共構百貨或機場航廈內購物用餐，完全不受天氣影響。",
         googleMapsUrl: `https://www.google.com/maps/search/${encodeURIComponent(`${city} 機場`)}`,
       });

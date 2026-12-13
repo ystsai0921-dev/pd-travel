@@ -40,7 +40,7 @@ export default function RootLayout({
         </main>
         <MobileBottomNav />
         <div className="print:hidden pointer-events-none fixed right-3 bottom-16 z-30 rounded-full border border-border/80 bg-card/90 px-2.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground shadow-2xs backdrop-blur-xs md:right-4 md:bottom-3">
-          v0.1
+          v0.2
         </div>
       </body>
     </html>

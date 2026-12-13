@@ -38,7 +38,13 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import type { DomesticTransferMode, SelectedFlightPlan } from "@/lib/mcp/types";
+import { findAirportByCode } from "@/lib/airports";
 import type { UnifiedTripReport } from "@/lib/trip/generate-report";
+import {
+  loadSelectedFlight,
+  saveSelectedFlight,
+} from "@/lib/trip/selected-flight";
 import { AirportCombobox } from "@/components/deals/airport-combobox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,6 +88,41 @@ interface RefineMessage {
   changedDays?: number[];
 }
 
+const DOMESTIC_TRANSFER_MODES: {
+  value: DomesticTransferMode;
+  label: string;
+  sub: string;
+  recommended?: boolean;
+}[] = [
+  {
+    value: "hkd-itm",
+    label: "✈️ 函館 HKD → 大阪伊丹 ITM",
+    sub: "不走回頭路 · 1h35m（自動連動前日南下函館＋隔日朝市）",
+    recommended: true,
+  },
+  {
+    value: "cts-itm",
+    label: "✈️ 新千歲 CTS → 大阪伊丹 ITM",
+    sub: "ANA / JAL 含免費托運 · 2h 直飛",
+    recommended: true,
+  },
+  {
+    value: "cts-kix",
+    label: "✈️ 新千歲 CTS → 關西 KIX",
+    sub: "樂桃／捷星平價直飛 · 2h10m",
+  },
+  {
+    value: "shinkansen",
+    label: "🚄 JR 新幹線縱貫",
+    sub: "約 9.5–10.5h · 適合中停東京",
+  },
+  {
+    value: "ferry",
+    label: "🚢 新日本海渡輪",
+    sub: "約 20h · 船上過夜慢旅體驗",
+  },
+];
+
 const WEEKDAYS_ZH = ["日", "一", "二", "三", "四", "五", "六"];
 
 function formatTripDayDate(startDate: string, dayNum: number): string {
@@ -92,6 +133,69 @@ function formatTripDayDate(startDate: string, dayNum: number): string {
   const d = base.getUTCDate();
   const w = WEEKDAYS_ZH[base.getUTCDay()];
   return `${m}/${d} (${w})`;
+}
+
+function getCityColorTheme(city: string): {
+  card: string;
+  selectedCard: string;
+  badge: string;
+  pill: string;
+} {
+  // 跨城移動日（如 札幌 → 大阪、函館 → 大阪、札幌 → 函館）
+  if (city.includes("→")) {
+    return {
+      card: "border-violet-200 bg-violet-50/75 hover:border-violet-400 hover:bg-violet-50",
+      selectedCard: "border-violet-500 bg-violet-100/80 ring-2 ring-violet-200 shadow-sm",
+      badge: "border-violet-200 bg-violet-100 text-violet-900",
+      pill: "border-violet-200 bg-violet-50 text-violet-900 hover:border-violet-400",
+    };
+  }
+  if (/札幌|北海道/.test(city)) {
+    return {
+      card: "border-sky-200 bg-sky-50/70 hover:border-sky-400 hover:bg-sky-50",
+      selectedCard: "border-sky-500 bg-sky-100/80 ring-2 ring-sky-200 shadow-sm",
+      badge: "border-sky-200 bg-sky-100 text-sky-900",
+      pill: "border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400",
+    };
+  }
+  if (/函館/.test(city)) {
+    return {
+      card: "border-indigo-200 bg-indigo-50/70 hover:border-indigo-400 hover:bg-indigo-50",
+      selectedCard: "border-indigo-500 bg-indigo-100/80 ring-2 ring-indigo-200 shadow-sm",
+      badge: "border-indigo-200 bg-indigo-100 text-indigo-900",
+      pill: "border-indigo-200 bg-indigo-50 text-indigo-900 hover:border-indigo-400",
+    };
+  }
+  if (/大阪/.test(city)) {
+    return {
+      card: "border-amber-200 bg-amber-50/70 hover:border-amber-400 hover:bg-amber-50",
+      selectedCard: "border-amber-500 bg-amber-100/80 ring-2 ring-amber-200 shadow-sm",
+      badge: "border-amber-200 bg-amber-100 text-amber-900",
+      pill: "border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400",
+    };
+  }
+  if (/京都/.test(city)) {
+    return {
+      card: "border-emerald-200 bg-emerald-50/70 hover:border-emerald-400 hover:bg-emerald-50",
+      selectedCard: "border-emerald-500 bg-emerald-100/80 ring-2 ring-emerald-200 shadow-sm",
+      badge: "border-emerald-200 bg-emerald-100 text-emerald-900",
+      pill: "border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-400",
+    };
+  }
+  if (/東京/.test(city)) {
+    return {
+      card: "border-rose-200 bg-rose-50/70 hover:border-rose-400 hover:bg-rose-50",
+      selectedCard: "border-rose-500 bg-rose-100/80 ring-2 ring-rose-200 shadow-sm",
+      badge: "border-rose-200 bg-rose-100 text-rose-900",
+      pill: "border-rose-200 bg-rose-50 text-rose-900 hover:border-rose-400",
+    };
+  }
+  return {
+    card: "border-teal-200 bg-teal-50/65 hover:border-teal-400 hover:bg-teal-50",
+    selectedCard: "border-teal-500 bg-teal-100/80 ring-2 ring-teal-200 shadow-sm",
+    badge: "border-teal-200 bg-teal-100 text-teal-900",
+    pill: "border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-400",
+  };
 }
 
 export function TripDashboard({ initialReport }: TripDashboardProps) {
@@ -108,6 +212,52 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
   const [dietaryRestrictions, setDietaryRestrictions] = useState<string[]>(
     initialReport.input.dietaryRestrictions
   );
+  const [transferDay, setTransferDay] = useState<number>(
+    initialReport.input.transferDay ?? 7
+  );
+  const [domesticTransferMode, setDomesticTransferMode] =
+    useState<DomesticTransferMode>(
+      initialReport.input.domesticTransferMode ?? "hkd-itm"
+    );
+  const [selectedFlight, setSelectedFlight] = useState<SelectedFlightPlan | null>(
+    null
+  );
+
+  // 載入使用者在 /deals 鎖定的真實航班；若是剛從 /deals 點「帶入行程重排」回來，自動重生成行程！
+  useEffect(() => {
+    const saved = loadSelectedFlight();
+    if (saved) {
+      setSelectedFlight(saved);
+      if (
+        typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("fromFlight") === "1"
+      ) {
+        void handleGenerate(saved);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 偵測目前輸入是否為「同國不同點進出（Open-Jaw）」，例如 CTS 進、KIX 出
+  const openJawInfo = (() => {
+    if (destinationCodes.length !== 2) return null;
+    const ap1 = findAirportByCode(destinationCodes[0]);
+    const ap2 = findAirportByCode(destinationCodes[1]);
+    if (!ap1 || !ap2 || ap1.code === ap2.code || ap1.countryZh !== ap2.countryZh) {
+      return null;
+    }
+    const s = new Date(`${startDate}T00:00:00Z`).getTime();
+    const e = new Date(`${endDate}T00:00:00Z`).getTime();
+    const totalDays =
+      !Number.isNaN(s) && !Number.isNaN(e) && e > s
+        ? Math.min(14, Math.max(3, Math.round((e - s) / 86400000) + 1))
+        : 13;
+    return { ap1, ap2, totalDays };
+  })();
+
+  const safeTransferDay = openJawInfo
+    ? Math.min(openJawInfo.totalDays - 1, Math.max(2, transferDay))
+    : transferDay;
 
   const [report, setReport] = useState<UnifiedTripReport>(initialReport);
   const [baseReport, setBaseReport] = useState<UnifiedTripReport>(initialReport);
@@ -150,9 +300,11 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
     }
   }, [selectedPoiId]);
 
-  async function handleGenerate() {
+  async function handleGenerate(overrideFlight?: SelectedFlightPlan | null) {
     setLoading(true);
     setError(null);
+    const flightToUse =
+      overrideFlight !== undefined ? overrideFlight : selectedFlight;
     try {
       const res = await fetch("/api/trip/generate", {
         method: "POST",
@@ -165,6 +317,13 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
           passengers,
           companionType,
           dietaryRestrictions,
+          ...(openJawInfo
+            ? {
+                transferDay: safeTransferDay,
+                domesticTransferMode,
+              }
+            : {}),
+          ...(flightToUse ? { selectedFlight: flightToUse } : {}),
         }),
       });
       const json = await res.json();
@@ -451,6 +610,114 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
               />
             </div>
           </div>
+
+          {/* Open-Jaw Domestic Inter-City Transfer Pre-Selection (shown BEFORE generating!) */}
+          {openJawInfo && (
+            <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-indigo-950">
+                  <Badge variant="info" className="bg-indigo-600 text-white border-transparent">
+                    國際開口識別
+                  </Badge>
+                  <span>
+                    已自動識別為「{openJawInfo.ap1.code} {openJawInfo.ap1.cityZh}進、
+                    {openJawInfo.ap2.code} {openJawInfo.ap2.cityZh}出」—
+                    請先選擇國內跨城方案與移動日（會直接連動每日行程）：
+                  </span>
+                </div>
+              </div>
+
+              {/* Transfer Day Picker + Split Preview */}
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <label className="inline-flex items-center gap-2 font-semibold text-indigo-950">
+                  <span>📅 跨城移動日：</span>
+                  <select
+                    value={safeTransferDay}
+                    onChange={(e) => setTransferDay(Number(e.target.value))}
+                    className="cursor-pointer rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                  >
+                    {Array.from(
+                      { length: Math.max(1, openJawInfo.totalDays - 2) },
+                      (_, i) => i + 2
+                    ).map((d) => (
+                      <option key={d} value={d}>
+                        Day {d} · {formatTripDayDate(startDate, d)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800 border border-indigo-200">
+                  {openJawInfo.ap1.cityZh} {safeTransferDay - 1} 天 → Day{" "}
+                  {safeTransferDay} 跨城 → {openJawInfo.ap2.cityZh}{" "}
+                  {openJawInfo.totalDays - safeTransferDay} 天
+                </span>
+              </div>
+
+              {/* Domestic Transfer Mode Options */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {DOMESTIC_TRANSFER_MODES.map((m) => {
+                  const active = domesticTransferMode === m.value;
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => setDomesticTransferMode(m.value)}
+                      className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
+                        active
+                          ? "border-indigo-600 bg-white ring-2 ring-indigo-200 shadow-xs"
+                          : "border-indigo-200/70 bg-white/75 hover:border-indigo-400"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-bold text-slate-900">
+                          {m.label}
+                        </span>
+                        {m.recommended && (
+                          <Badge variant="success" className="text-[10px]">
+                            推薦
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-600">{m.sub}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Locked Real Flight Banner (synced from /deals) */}
+          {selectedFlight && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="success">✈️ 已鎖定真實航班</Badge>
+                <span className="font-bold">{selectedFlight.airline}</span>
+                <span>
+                  去程 {selectedFlight.outboundDepartTime} → 落地{" "}
+                  <strong>{selectedFlight.outboundArriveTime}</strong>
+                </span>
+                <span>｜</span>
+                <span>
+                  回程 <strong>{selectedFlight.returnDepartTime}</strong> 起飛
+                </span>
+                {selectedFlight.totalPriceTwd && (
+                  <span className="font-bold text-emerald-800">
+                    （總價 NT${selectedFlight.totalPriceTwd.toLocaleString()}）
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  saveSelectedFlight(null);
+                  setSelectedFlight(null);
+                }}
+                className="cursor-pointer font-semibold text-emerald-800 underline hover:text-red-700"
+              >
+                解除鎖定
+              </button>
+            </div>
+          )}
 
           {/* Companion + Dietary + Generate CTA */}
           <div className="flex flex-col gap-3 border-t border-border pt-3 lg:flex-row lg:items-center lg:justify-between">
@@ -924,6 +1191,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
             {report.localPoi.data.dailyItinerary.map((slot) => {
               const isSelected = selectedDayNum === slot.day;
               const dateLabel = formatTripDayDate(report.input.startDate, slot.day);
+              const theme = getCityColorTheme(slot.city);
               return (
                 <button
                   key={`pill-${slot.day}`}
@@ -933,8 +1201,8 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                   }
                   className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                     isSelected
-                      ? "border-sky-600 bg-sky-600 text-white shadow-xs"
-                      : "border-border bg-white text-slate-700 hover:border-sky-300"
+                      ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                      : theme.pill
                   }`}
                 >
                   Day {slot.day} · {dateLabel} · {slot.city}
@@ -953,6 +1221,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
           {report.localPoi.data.dailyItinerary.map((slot) => {
             const isSelected = selectedDayNum === slot.day;
             const dateLabel = formatTripDayDate(report.input.startDate, slot.day);
+            const theme = getCityColorTheme(slot.city);
             return (
               <button
                 key={slot.day}
@@ -961,9 +1230,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                   setSelectedDayNum((prev) => (prev === slot.day ? null : slot.day))
                 }
                 className={`group flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-left transition ${
-                  isSelected
-                    ? "border-sky-500 bg-sky-50/70 ring-2 ring-sky-200 shadow-sm"
-                    : "border-border bg-slate-50/50 hover:border-sky-300 hover:bg-white hover:shadow-xs"
+                  isSelected ? theme.selectedCard : `${theme.card} hover:shadow-xs`
                 }`}
               >
                 <div>
@@ -972,11 +1239,11 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                       <Badge variant={isSelected ? "default" : "info"} className="w-fit">
                         Day {slot.day}
                       </Badge>
-                      <span className="text-xs font-semibold text-slate-600">
+                      <span className="text-xs font-semibold text-slate-700">
                         {dateLabel}
                       </span>
                     </div>
-                    <Badge variant="secondary" className="text-[10px]">
+                    <Badge className={`text-[10px] ${theme.badge}`}>
                       {slot.city}
                     </Badge>
                   </div>
@@ -1565,7 +1832,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
               KOL 真心推薦精選牆
             </Badge>
             <CardTitle className="mt-1 text-lg">
-              近一年社群高好評情報（YouTube / IG / PTT）
+              近一年社群高好評情報（YouTube / IG / Threads / PTT）
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -1637,7 +1904,7 @@ export function TripDashboard({ initialReport }: TripDashboardProps) {
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline"
                   >
-                    {pit.isDirectPost ? "查看原始負評" : "查看 PTT / Dcard 真實討論"}{" "}
+                    {pit.isDirectPost ? "查看原始負評" : "查看 Threads / PTT / Dcard 討論"}{" "}
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>

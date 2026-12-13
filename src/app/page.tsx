@@ -10,6 +10,8 @@ export default async function HomePage() {
     passengers: 4,
     companionType: "family_teens",
     dietaryRestrictions: [],
+    transferDay: 7,
+    domesticTransferMode: "hkd-itm",
   });
 
   return <TripDashboard initialReport={initialReport} />;

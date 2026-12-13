@@ -12,6 +12,23 @@ const GenerateTripSchema = z.object({
     .enum(["solo", "couple", "family", "family_teens", "seniors"])
     .default("family_teens"),
   dietaryRestrictions: z.array(z.string()).default([]),
+  transferDay: z.number().int().min(2).max(13).optional(),
+  domesticTransferMode: z
+    .enum(["hkd-itm", "cts-itm", "cts-kix", "shinkansen", "ferry", "auto"])
+    .optional(),
+  selectedFlight: z
+    .object({
+      airline: z.string().min(1).max(80),
+      outboundFlightNo: z.string().max(20).optional(),
+      outboundDepartTime: z.string().min(4).max(10),
+      outboundArriveTime: z.string().min(4).max(10),
+      returnFlightNo: z.string().max(20).optional(),
+      returnDepartTime: z.string().min(4).max(10),
+      returnArriveTime: z.string().min(4).max(10),
+      totalPriceTwd: z.number().nonnegative().optional(),
+      notes: z.string().max(200).optional(),
+    })
+    .optional(),
 });
 
 export async function POST(request: NextRequest) {

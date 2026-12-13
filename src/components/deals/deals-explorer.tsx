@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
+  ArrowRight,
   Calendar,
+  CheckCircle2,
   CreditCard,
   ExternalLink,
   Loader2,
@@ -16,7 +19,11 @@ import {
   Users,
 } from "lucide-react";
 import type { ExtendedFlightDealAnalysis } from "@/lib/mcp/mocks/flightTransit";
-import type { McpToolResponse, RouteLeg } from "@/lib/mcp/types";
+import type { McpToolResponse, RouteLeg, SelectedFlightPlan } from "@/lib/mcp/types";
+import {
+  loadSelectedFlight,
+  saveSelectedFlight,
+} from "@/lib/trip/selected-flight";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -73,6 +80,7 @@ const POPULAR_ROUTES: { label: string; legs: RouteLeg[] }[] = [
 ];
 
 export function DealsExplorer({ initialResponse }: DealsExplorerProps) {
+  const router = useRouter();
   const [legs, setLegs] = useState<RouteLeg[]>(initialResponse.data.query.legs);
   const [passengers, setPassengers] = useState<number>(
     initialResponse.data.query.passengers || 1
@@ -87,6 +95,32 @@ export function DealsExplorer({ initialResponse }: DealsExplorerProps) {
     useState<McpToolResponse<ExtendedFlightDealAnalysis>>(initialResponse);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // 鎖定使用者於 Google Flights 等比價網決定好的真實航班，帶回首頁連動行程
+  const [flightForm, setFlightForm] = useState<SelectedFlightPlan>({
+    airline: "長榮航空 EVA Air",
+    outboundFlightNo: "BR116",
+    outboundDepartTime: "10:10",
+    outboundArriveTime: "15:00",
+    returnFlightNo: "BR131",
+    returnDepartTime: "13:10",
+    returnArriveTime: "15:05",
+    totalPriceTwd: 76877,
+  });
+  const [lockedSaved, setLockedSaved] = useState(false);
+
+  useEffect(() => {
+    const existing = loadSelectedFlight();
+    if (existing) {
+      setFlightForm(existing);
+    }
+  }, []);
+
+  function handleLockFlightAndGoHome() {
+    saveSelectedFlight(flightForm);
+    setLockedSaved(true);
+    router.push("/?fromFlight=1");
+  }
 
   async function runSearch(
     override?: Partial<{
@@ -370,6 +404,111 @@ export function DealsExplorer({ initialResponse }: DealsExplorerProps) {
           </CardContent>
         </Card>
       )}
+
+      {/* Lock Chosen Flight -> Sync back to Itinerary Day 1 & Last Day */}
+      <Card className="border-emerald-300 bg-emerald-50/50">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2 text-base text-emerald-950">
+              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              在 Google Flights 決定好航班了？填入時間與總價，一鍵帶入行程連動！
+            </CardTitle>
+            <Badge variant="success">自動重算 Day 1 落地與最後一天去機場時間</Badge>
+          </div>
+          <CardDescription className="text-xs text-emerald-900/80">
+            填寫您選定的航空公司與去回時間，系統會自動依真實落地時間排 Day 1（避免排到已打烊景點），並依回程起飛時間倒推最晚退房出發時間。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="lg:col-span-2">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                航空公司
+              </label>
+              <Input
+                value={flightForm.airline}
+                onChange={(e) =>
+                  setFlightForm((f) => ({ ...f, airline: e.target.value }))
+                }
+                placeholder="例：長榮航空 EVA Air"
+                className="bg-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                去程起飛
+              </label>
+              <Input
+                type="time"
+                value={flightForm.outboundDepartTime}
+                onChange={(e) =>
+                  setFlightForm((f) => ({ ...f, outboundDepartTime: e.target.value }))
+                }
+                className="bg-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                去程落地（連動 Day 1）
+              </label>
+              <Input
+                type="time"
+                value={flightForm.outboundArriveTime}
+                onChange={(e) =>
+                  setFlightForm((f) => ({ ...f, outboundArriveTime: e.target.value }))
+                }
+                className="bg-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                回程起飛（連動返程日）
+              </label>
+              <Input
+                type="time"
+                value={flightForm.returnDepartTime}
+                onChange={(e) =>
+                  setFlightForm((f) => ({ ...f, returnDepartTime: e.target.value }))
+                }
+                className="bg-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                總價（NT$）
+              </label>
+              <Input
+                type="number"
+                value={flightForm.totalPriceTwd ?? ""}
+                onChange={(e) =>
+                  setFlightForm((f) => ({
+                    ...f,
+                    totalPriceTwd: Number(e.target.value) || undefined,
+                  }))
+                }
+                placeholder="76877"
+                className="bg-white"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-xs text-muted-foreground">
+              {lockedSaved
+                ? "已鎖定航班，正在帶您返回行程主頁自動重排..."
+                : "鎖定後將儲存於瀏覽器，隨時可回首頁一鍵生成或修改。"}
+            </span>
+            <Button
+              type="button"
+              onClick={handleLockFlightAndGoHome}
+              className="bg-emerald-600 text-white hover:bg-emerald-500"
+            >
+              鎖定此航班並帶入行程重排
+              <ArrowRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Post-Result Constraint & Preference Fine-Tuning */}
       <Card className="border-slate-200 bg-slate-50/70">

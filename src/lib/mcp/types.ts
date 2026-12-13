@@ -86,12 +86,35 @@ export interface FlightDealAnalysis {
 // ============================================================
 // 2. Local POI & Food
 // ============================================================
+export type DomesticTransferMode =
+  | "hkd-itm"
+  | "cts-itm"
+  | "cts-kix"
+  | "shinkansen"
+  | "ferry"
+  | "auto";
+
+export interface SelectedFlightPlan {
+  airline: string;
+  outboundFlightNo?: string;
+  outboundDepartTime: string; // "10:10"
+  outboundArriveTime: string; // "15:00"
+  returnFlightNo?: string;
+  returnDepartTime: string; // "13:10"
+  returnArriveTime: string; // "15:05"
+  totalPriceTwd?: number; // 全部人數總價（如 76877）
+  notes?: string;
+}
+
 export interface PoiSearchParams {
   destination: string;
   destinations?: string[]; // 支援多點行程（如 ["札幌", "大阪"]）
   days: number;
   companionType?: "solo" | "couple" | "family" | "family_teens" | "seniors";
   dietaryRestrictions?: string[];
+  transferDay?: number; // 使用者自選國內跨城移動日（例：Day 7）
+  domesticTransferMode?: DomesticTransferMode; // 使用者自選國內移動方案
+  selectedFlight?: SelectedFlightPlan; // 使用者鎖定的真實去回航班時間
 }
 
 export interface PoiItem {
@@ -125,6 +148,7 @@ export interface PoiSearchResult {
 // ============================================================
 export interface CultureCheckParams {
   destination: string;
+  destinations?: string[];
   startDate: string;
   endDate: string;
 }
@@ -149,13 +173,14 @@ export interface CultureCalendarResult {
 // ============================================================
 export interface SentimentSearchParams {
   destination: string;
+  destinations?: string[];
   focusKeywords?: string[];
 }
 
 export interface KolPick {
   title: string;
   creator: string;
-  platform: "YouTube" | "Instagram" | "Xiaohongshu" | "PTT/Dcard";
+  platform: "YouTube" | "Instagram" | "Threads" | "Xiaohongshu" | "PTT/Dcard";
   summary: string;
   sourceUrl: string;
   isDirectPost?: boolean; // true = 真實爬取之原始貼文連結；false = 精準關鍵字檢索連結

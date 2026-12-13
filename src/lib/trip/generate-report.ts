@@ -5,19 +5,24 @@ import type { ExtendedPoiSearchResult } from "@/lib/mcp/mocks/localPoi";
 import type { RichLanguageScenario } from "@/lib/mcp/mocks/languageTutor";
 import type {
   CultureCalendarResult,
+  DomesticTransferMode,
   McpToolResponse,
   RouteLeg,
+  SelectedFlightPlan,
   SocialSentimentResult,
 } from "@/lib/mcp/types";
 
 export interface TripGenerateInput {
   originCode: string;
-  destinationCodes: string[]; // 支援單點 [TYO] 或多點 [TYO, KIX]
+  destinationCodes: string[]; // 支援單點 [TYO] 或多點 [CTS, KIX]
   startDate: string;
   endDate: string;
   passengers: number;
   companionType: "solo" | "couple" | "family" | "family_teens" | "seniors";
   dietaryRestrictions: string[];
+  transferDay?: number; // 國內跨城移動日（Day 2 ~ Day N-1）
+  domesticTransferMode?: DomesticTransferMode; // 國內跨城移動方案
+  selectedFlight?: SelectedFlightPlan; // 使用者鎖定的真實航班
 }
 
 export interface UnlockedLanguagePack {
@@ -155,14 +160,19 @@ export async function generateUnifiedTripReport(
         days,
         companionType: input.companionType,
         dietaryRestrictions: input.dietaryRestrictions,
+        transferDay: input.transferDay,
+        domesticTransferMode: input.domesticTransferMode,
+        selectedFlight: input.selectedFlight,
       }),
       mcpClient.checkCultureCalendar({
-        destination: primaryDestinationName,
+        destination: destCityNames.join(" → "),
+        destinations: destCityNames,
         startDate: input.startDate,
         endDate: input.endDate,
       }),
       mcpClient.analyzeSocialSentiment({
-        destination: primaryDestinationName,
+        destination: destCityNames.join(" → "),
+        destinations: destCityNames,
       }),
       mcpClient.listLanguageScenarios(),
     ]);
